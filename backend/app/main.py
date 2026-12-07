@@ -1,9 +1,9 @@
 from datetime import time
 from typing import Literal, Optional
+import os
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-import os
 
 from .db import calcular_distancia_metros, get_connection
 
@@ -112,7 +112,9 @@ def obtener_menu():
 
 
 @app.post("/admin/turno")
-def cambiar_turno(payload: TurnoPayload, x_admin_token: Optional[str] = Header(default=None)):
+def cambiar_turno(
+    payload: TurnoPayload, x_admin_token: Optional[str] = Header(default=None)
+):
     verificar_admin(x_admin_token)
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -230,7 +232,6 @@ def crear_pedido(payload: CrearPedidoPayload):
                     )
                 costo_delivery = float(config["precio_delivery_actual"])
 
-            # Bloqueo transaccional por platillo para evitar condiciones de carrera
             items_resueltos = []
             subtotal = 0.0
 
@@ -297,7 +298,6 @@ def crear_pedido(payload: CrearPedidoPayload):
                     }
                 )
 
-            # Registrar o actualizar cliente frecuente
             if payload.identificador_dispositivo:
                 cur.execute(
                     """
