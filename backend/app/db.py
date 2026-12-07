@@ -16,7 +16,9 @@ def get_connection():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
-def calcular_distancia_metros(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+def calcular_distancia_metros(
+    lat1: float, lon1: float, lat2: float, lon2: float
+) -> float:
     radio_tierra_m = 6371000.0
     phi1 = math.radians(lat1)
     phi2 = math.radians(lat2)
