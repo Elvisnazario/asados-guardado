@@ -81,18 +81,10 @@ def obtener_menu():
             cur.execute(
                 """
                 SELECT
-                    id,
-                    nombre,
-                    CASE
-                        WHEN %s = 'cena' THEN guarnicion_cena
-                        ELSE guarnicion_almuerzo
-                    END AS guarnicion_actual,
-                    cantidad_tortillas,
-                    incluye_queso_toreado,
-                    precio_actual,
-                    stock_disponible,
-                    activo_en_menu,
-                    imagen_url
+                    id, nombre,
+                    CASE WHEN %s = 'cena' THEN guarnicion_cena ELSE guarnicion_almuerzo END AS guarnicion_actual,
+                    cantidad_tortillas, incluye_queso_toreado, precio_actual,
+                    stock_disponible, activo_en_menu, imagen_url
                 FROM platillos
                 WHERE activo_en_menu = TRUE
                 ORDER BY id;
@@ -156,9 +148,7 @@ def registrar_movimiento_stock(
                 delta = payload.cantidad_agregada
 
             if nuevo_stock < 0:
-                raise HTTPException(
-                    status_code=400, detail="El stock resultante no puede ser negativo"
-                )
+                raise HTTPException(status_code=400, detail="Stock resultante negativo")
 
             cur.execute(
                 """
@@ -182,20 +172,13 @@ def registrar_movimiento_stock(
             mov = cur.fetchone()
         conn.commit()
 
-    return {
-        "platillo": plato_actualizado,
-        "delta_aplicado": delta,
-        "movimiento_id": mov["id"],
-    }
+    return {"platillo": plato_actualizado, "delta_aplicado": delta, "movimiento_id": mov["id"]}
 
 
 @app.post("/pedidos")
 def crear_pedido(payload: CrearPedidoPayload):
     if not payload.consentimiento_datos:
-        raise HTTPException(
-            status_code=400,
-            detail="Debe aceptar el consentimiento de datos para registrar el pedido",
-        )
+        raise HTTPException(status_code=400, detail="Falta consentimiento de datos")
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -210,14 +193,9 @@ def crear_pedido(payload: CrearPedidoPayload):
 
             if payload.tipo_entrega == "domicilio":
                 if not config["delivery_habilitado"]:
-                    raise HTTPException(
-                        status_code=400, detail="El servicio a domicilio no esta disponible"
-                    )
+                    raise HTTPException(status_code=400, detail="Delivery deshabilitado")
                 if payload.latitud_entrega is None or payload.longitud_entrega is None:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Se requiere ubicacion GPS para pedidos a domicilio",
-                    )
+                    raise HTTPException(status_code=400, detail="Falta ubicacion GPS")
                 distancia = calcular_distancia_metros(
                     float(config["latitud_centro"]),
                     float(config["longitud_centro"]),
@@ -228,7 +206,7 @@ def crear_pedido(payload: CrearPedidoPayload):
                     zona_gps_valida = False
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Direccion fuera de zona de cobertura ({distancia} m > {config['radio_metros_permitido']} m)",
+                        detail=f"Fuera de zona ({distancia} m > {config['radio_metros_permitido']} m)",
                     )
                 costo_delivery = float(config["precio_delivery_actual"])
 
@@ -238,14 +216,8 @@ def crear_pedido(payload: CrearPedidoPayload):
             for item in payload.items:
                 cur.execute(
                     """
-                    SELECT
-                        id,
-                        nombre,
-                        precio_actual,
-                        stock_disponible,
-                        activo_en_menu,
-                        guarnicion_almuerzo,
-                        guarnicion_cena
+                    SELECT id, nombre, precio_actual, stock_disponible, activo_en_menu,
+                           guarnicion_almuerzo, guarnicion_cena
                     FROM platillos
                     WHERE id = %s
                     FOR UPDATE;
@@ -255,28 +227,18 @@ def crear_pedido(payload: CrearPedidoPayload):
                 plato = cur.fetchone()
                 if not plato or not plato["activo_en_menu"]:
                     conn.rollback()
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"El platillo #{item.platillo_id} no esta disponible",
-                    )
-
+                    raise HTTPException(status_code=400, detail="Platillo no disponible")
                 if plato["stock_disponible"] < item.cantidad:
                     conn.rollback()
                     raise HTTPException(
                         status_code=409,
-                        detail=f"Stock insuficiente para '{plato['nombre']}' (disponibles: {plato['stock_disponible']})",
+                        detail=f"Stock insuficiente para '{plato['nombre']}'",
                     )
 
-                nuevo_stock = plato["stock_disponible"] - item.cantidad
                 cur.execute(
-                    """
-                    UPDATE platillos
-                    SET stock_disponible = %s, actualizado_en = NOW()
-                    WHERE id = %s;
-                    """,
-                    (nuevo_stock, plato["id"]),
+                    "UPDATE platillos SET stock_disponible = %s, actualizado_en = NOW() WHERE id = %s;",
+                    (plato["stock_disponible"] - item.cantidad, plato["id"]),
                 )
-
                 precio_unit = float(plato["precio_actual"])
                 subtotal_linea = round(precio_unit * item.cantidad, 2)
                 subtotal = round(subtotal + subtotal_linea, 2)
@@ -285,11 +247,9 @@ def crear_pedido(payload: CrearPedidoPayload):
                     if turno_actual == "cena"
                     else plato["guarnicion_almuerzo"]
                 )
-
                 items_resueltos.append(
                     {
                         "platillo_id": plato["id"],
-                        "nombre": plato["nombre"],
                         "cantidad": item.cantidad,
                         "precio_unitario_snapshot": precio_unit,
                         "guarnicion_snapshot": guarnicion,
@@ -302,13 +262,8 @@ def crear_pedido(payload: CrearPedidoPayload):
                 cur.execute(
                     """
                     INSERT INTO clientes (
-                        identificador_dispositivo,
-                        nombre_completo,
-                        telefono,
-                        direccion_texto,
-                        latitud,
-                        longitud,
-                        consentimiento_datos
+                        identificador_dispositivo, nombre_completo, telefono, direccion_texto,
+                        latitud, longitud, consentimiento_datos
                     )
                     VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (identificador_dispositivo) DO UPDATE SET
@@ -322,40 +277,27 @@ def crear_pedido(payload: CrearPedidoPayload):
                     RETURNING id;
                     """,
                     (
-                        payload.identificador_dispositivo,
-                        payload.nombre_completo,
-                        payload.telefono,
-                        payload.direccion_texto,
-                        payload.latitud_entrega,
-                        payload.longitud_entrega,
-                        payload.consentimiento_datos,
+                        payload.identificador_dispositivo, payload.nombre_completo,
+                        payload.telefono, payload.direccion_texto, payload.latitud_entrega,
+                        payload.longitud_entrega, payload.consentimiento_datos,
                     ),
                 )
             else:
                 cur.execute(
                     """
                     INSERT INTO clientes (
-                        nombre_completo,
-                        telefono,
-                        direccion_texto,
-                        latitud,
-                        longitud,
-                        consentimiento_datos
+                        nombre_completo, telefono, direccion_texto,
+                        latitud, longitud, consentimiento_datos
                     )
                     VALUES (%s, %s, %s, %s, %s, %s)
                     RETURNING id;
                     """,
                     (
-                        payload.nombre_completo,
-                        payload.telefono,
-                        payload.direccion_texto,
-                        payload.latitud_entrega,
-                        payload.longitud_entrega,
-                        payload.consentimiento_datos,
+                        payload.nombre_completo, payload.telefono, payload.direccion_texto,
+                        payload.latitud_entrega, payload.longitud_entrega, payload.consentimiento_datos,
                     ),
                 )
             cliente_id = cur.fetchone()["id"]
-
             total_pagar = round(subtotal + costo_delivery, 2)
             direccion_final = (
                 payload.direccion_entrega
@@ -366,35 +308,17 @@ def crear_pedido(payload: CrearPedidoPayload):
             cur.execute(
                 """
                 INSERT INTO pedidos (
-                    cliente_id,
-                    turno_pedido,
-                    tipo_entrega,
-                    hora_deseada,
-                    rango_estimado_texto,
-                    direccion_entrega,
-                    latitud_entrega,
-                    longitud_entrega,
-                    zona_gps_valida,
-                    subtotal,
-                    costo_delivery,
-                    total_pagar
+                    cliente_id, turno_pedido, tipo_entrega, hora_deseada,
+                    rango_estimado_texto, direccion_entrega, latitud_entrega,
+                    longitud_entrega, zona_gps_valida, subtotal, costo_delivery, total_pagar
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, estado_actual, creado_en;
                 """,
                 (
-                    cliente_id,
-                    turno_actual,
-                    payload.tipo_entrega,
-                    payload.hora_deseada,
-                    payload.rango_estimado_texto,
-                    direccion_final,
-                    payload.latitud_entrega,
-                    payload.longitud_entrega,
-                    zona_gps_valida,
-                    subtotal,
-                    costo_delivery,
-                    total_pagar,
+                    cliente_id, turno_actual, payload.tipo_entrega, payload.hora_deseada,
+                    payload.rango_estimado_texto, direccion_final, payload.latitud_entrega,
+                    payload.longitud_entrega, zona_gps_valida, subtotal, costo_delivery, total_pagar,
                 ),
             )
             pedido = cur.fetchone()
@@ -403,24 +327,15 @@ def crear_pedido(payload: CrearPedidoPayload):
                 cur.execute(
                     """
                     INSERT INTO detalle_pedidos (
-                        pedido_id,
-                        platillo_id,
-                        cantidad,
-                        precio_unitario_snapshot,
-                        guarnicion_snapshot,
-                        subtotal_linea,
-                        notas_cliente
+                        pedido_id, platillo_id, cantidad, precio_unitario_snapshot,
+                        guarnicion_snapshot, subtotal_linea, notas_cliente
                     )
                     VALUES (%s, %s, %s, %s, %s, %s, %s);
                     """,
                     (
-                        pedido["id"],
-                        det["platillo_id"],
-                        det["cantidad"],
-                        det["precio_unitario_snapshot"],
-                        det["guarnicion_snapshot"],
-                        det["subtotal_linea"],
-                        det["notas_cliente"],
+                        pedido["id"], det["platillo_id"], det["cantidad"],
+                        det["precio_unitario_snapshot"], det["guarnicion_snapshot"],
+                        det["subtotal_linea"], det["notas_cliente"],
                     ),
                 )
 
@@ -431,7 +346,6 @@ def crear_pedido(payload: CrearPedidoPayload):
                 """,
                 (pedido["id"],),
             )
-
         conn.commit()
 
     return {
