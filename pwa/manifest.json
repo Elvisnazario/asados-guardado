@@ -1,0 +1,11 @@
+{
+  "name": "Asados Guardado",
+  "short_name": "Asados Guardado",
+  "description": "Menu diario, pedidos y control de Asados Guardado",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#240826",
+  "theme_color": "#240826",
+  "orientation": "portrait-primary",
+  "icons": []
+}
