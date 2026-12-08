@@ -122,8 +122,6 @@ def cambiar_turno(
             updated = cur.fetchone()
         conn.commit()
     return updated
-
-
 @app.post("/admin/stock/tanda")
 def registrar_movimiento_stock(
     payload: MovimientoStockPayload, x_admin_token: Optional[str] = Header(default=None)
