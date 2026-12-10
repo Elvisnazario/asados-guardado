@@ -6,93 +6,120 @@
   <meta name="theme-color" content="#240826" />
   <title>Asados Guardado</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <div>
-        <h1 class="brand-title">Asados Guardado</h1>
-        <p class="brand-sub">Comedor diario · Almuerzo y Cena</p>
+      <div class="brand-group">
+        <img
+          src="./logo-asados.png?v=3"
+          alt="Logo Asados Guardado"
+          class="brand-logo"
+        />
+        <div>
+          <h1 class="brand-title">Asados Guardado</h1>
+          <p class="brand-sub">Almuerzo y Cena</p>
+        </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+      <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
         <span id="turno-badge" class="turno-pill">Turno: cargando...</span>
-        <button id="btn-toggle-admin" class="btn btn-morado" type="button">Admin</button>
+        <button id="btn-toggle-admin" class="btn btn-morado" type="button">Perfil Admin</button>
       </div>
     </header>
 
-    <section>
-      <h2 class="section-title">Menú del turno</h2>
-      <div id="menu-grid" class="menu-grid"></div>
-    </section>
+    <aside class="versiculo-banner" aria-label="Versículo bíblico">
+      “No solo de pan vivirá el hombre, sino de toda palabra que sale de la boca de Dios.”
+      <span class="versiculo-cita">Mateo 4:4</span>
+    </aside>
 
-    <section class="panel-box">
-      <h2 class="section-title" style="margin-top: 0;">Tu pedido</h2>
-      <div id="carrito-lista"></div>
-      <div id="resumen-totales"></div>
+    <div id="vista-cliente">
+      <section>
+        <h2 class="section-title">Menú del turno</h2>
+        <div id="menu-grid" class="menu-grid"></div>
+      </section>
 
-      <form id="pedido-form" style="margin-top: 1rem;">
-        <div class="form-grid">
-          <div class="field">
-            <label for="nombre_completo">Nombre completo</label>
-            <input id="nombre_completo" name="nombre_completo" type="text" required />
+      <section class="panel-box">
+        <h2 class="section-title" style="margin-top: 0;">Tu pedido</h2>
+        <div id="carrito-lista"></div>
+        <div id="resumen-totales"></div>
+
+        <form id="pedido-form" style="margin-top: 1rem;">
+          <div class="form-grid">
+            <div class="field">
+              <label for="nombre_completo">Nombre completo</label>
+              <input id="nombre_completo" name="nombre_completo" type="text" required />
+            </div>
+            <div class="field">
+              <label for="telefono">Teléfono</label>
+              <input id="telefono" name="telefono" type="tel" required />
+            </div>
+            <div class="field">
+              <label for="tipo_entrega">Tipo de entrega</label>
+              <select id="tipo_entrega" name="tipo_entrega">
+                <option value="domicilio">A domicilio</option>
+                <option value="para_llevar">Para llevar</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="rango_estimado_texto">Hora o rango estimado</label>
+              <input id="rango_estimado_texto" name="rango_estimado_texto" type="text" placeholder="Ej. 12:30 pm o lo antes posible" />
+            </div>
           </div>
-          <div class="field">
-            <label for="telefono">Teléfono</label>
-            <input id="telefono" name="telefono" type="tel" required />
+
+          <div class="field" style="margin-top: 0.75rem;">
+            <label for="direccion_texto">Dirección / referencia</label>
+            <input id="direccion_texto" name="direccion_texto" type="text" required />
           </div>
-          <div class="field">
-            <label for="tipo_entrega">Tipo de entrega</label>
-            <select id="tipo_entrega" name="tipo_entrega">
-              <option value="domicilio">A domicilio</option>
-              <option value="para_llevar">Para llevar</option>
-            </select>
+
+          <input id="latitud_entrega" name="latitud_entrega" type="hidden" />
+          <input id="longitud_entrega" name="longitud_entrega" type="hidden" />
+
+          <div id="gps-box" style="margin-top: 0.75rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <button id="btn-gps" class="btn btn-celeste" type="button">Usar ubicación para envío</button>
+            <span id="gps-estado" style="font-size: 0.84rem; color: var(--text-secundario);">Opcional para validar cobertura de envío.</span>
           </div>
-          <div class="field">
-            <label for="rango_estimado_texto">Hora o rango estimado</label>
-            <input id="rango_estimado_texto" name="rango_estimado_texto" type="text" placeholder="Ej. 12:30 pm o lo antes posible" />
+
+          <label style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.9rem; font-size: 0.88rem; color: var(--text-secundario);">
+            <input id="consentimiento_datos" name="consentimiento_datos" type="checkbox" required />
+            Acepto guardar mis datos de contacto y entrega para gestionar este pedido.
+          </label>
+
+          <div style="margin-top: 1rem;">
+            <button id="btn-enviar-pedido" class="btn btn-fucsia" type="submit">Confirmar pedido</button>
           </div>
+        </form>
+
+        <div id="estado-pedido" class="msg-estado" style="display: none;"></div>
+      </section>
+    </div>
+
+    <section id="admin-login-box" class="panel-box" style="display: none;">
+      <h2 class="section-title" style="margin-top: 0;">Acceso Administrador</h2>
+      <form id="admin-login-form" class="form-grid">
+        <div class="field">
+          <label for="admin_usuario">Usuario o clave de acceso</label>
+          <input id="admin_usuario" type="text" autocomplete="username" placeholder="admin" required />
         </div>
-
-        <div class="field" style="margin-top: 0.75rem;">
-          <label for="direccion_texto">Dirección / referencia</label>
-          <input id="direccion_texto" name="direccion_texto" type="text" required />
+        <div class="field">
+          <label for="admin_token">Contraseña / Token</label>
+          <input id="admin_token" type="password" autocomplete="current-password" placeholder="X-Admin-Token" required />
         </div>
-
-        <div id="gps-box" class="form-grid" style="margin-top: 0.75rem; align-items: end;">
-          <div class="field">
-            <label for="latitud_entrega">Latitud GPS</label>
-            <input id="latitud_entrega" name="latitud_entrega" type="number" step="any" />
-          </div>
-          <div class="field">
-            <label for="longitud_entrega">Longitud GPS</label>
-            <input id="longitud_entrega" name="longitud_entrega" type="number" step="any" />
-          </div>
-          <div>
-            <button id="btn-gps" class="btn btn-celeste" type="button" style="width: 100%;">Obtener ubicación GPS</button>
-          </div>
-        </div>
-
-        <label style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.9rem; font-size: 0.9rem; color: var(--text-secundario);">
-          <input id="consentimiento_datos" name="consentimiento_datos" type="checkbox" required />
-          Acepto guardar mis datos de contacto y entrega para gestionar este pedido.
-        </label>
-
-        <div style="margin-top: 1rem;">
-          <button id="btn-enviar-pedido" class="btn btn-rosado" type="submit">Confirmar pedido</button>
+        <div style="display: flex; align-items: end; gap: 0.5rem;">
+          <button class="btn btn-fucsia" type="submit" style="flex: 1;">Iniciar sesión</button>
+          <button id="btn-volver-cliente" class="btn btn-morado" type="button">Vista cliente</button>
         </div>
       </form>
-
-      <div id="estado-pedido" class="msg-estado" style="display: none;"></div>
+      <div id="estado-login" class="msg-estado" style="display: none;"></div>
     </section>
 
     <section id="admin-panel" class="panel-box" style="display: none;">
-      <h2 class="section-title" style="margin-top: 0;">Control operativo</h2>
-      <div class="form-grid">
-        <div class="field">
-          <label for="admin_token">Token admin</label>
-          <input id="admin_token" type="password" placeholder="X-Admin-Token" />
-        </div>
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+        <h2 class="section-title" style="margin: 0;">Control operativo (Admin)</h2>
+        <button id="btn-cerrar-admin" class="btn btn-morado" type="button">Cerrar sesión</button>
+      </div>
+
+      <div class="form-grid" style="margin-top: 0.9rem;">
         <div class="field">
           <label for="nuevo_turno">Cambiar turno activo</label>
           <select id="nuevo_turno">
@@ -131,6 +158,6 @@
     </section>
   </main>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>

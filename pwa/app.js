@@ -1,216 +1,314 @@
-const API_BASE = window.localStorage.getItem("ASADOS_API_URL") || "http://127.0.0.1:8000";
+const API_BASE = (() => {
+  const host = window.location.hostname || "127.0.0.1";
+  return `http://${host}:8000`;
+})();
 
-let menuData = null;
-let carrito = [];
+const state = {
+  turnoActual: "almuerzo",
+  precioDelivery: 0,
+  menu: [],
+  carrito: [], // [{ platillo_id, nombre, precio_referencia, cantidad, stock_disponible }]
+  adminToken: sessionStorage.getItem("asados_admin_token") || "",
+};
 
-const menuGrid = document.getElementById("menu-grid");
-const turnoBadge = document.getElementById("turno-badge");
-const carritoLista = document.getElementById("carrito-lista");
-const resumenTotales = document.getElementById("resumen-totales");
-const estadoPedido = document.getElementById("estado-pedido");
-const pedidoForm = document.getElementById("pedido-form");
-const tipoEntregaSelect = document.getElementById("tipo_entrega");
-const gpsBox = document.getElementById("gps-box");
-const adminPanel = document.getElementById("admin-panel");
-const estadoAdmin = document.getElementById("estado-admin");
+const el = {
+  turnoBadge: document.getElementById("turno-badge"),
+  menuGrid: document.getElementById("menu-grid"),
+  carritoLista: document.getElementById("carrito-lista"),
+  resumenTotales: document.getElementById("resumen-totales"),
+  pedidoForm: document.getElementById("pedido-form"),
+  tipoEntrega: document.getElementById("tipo_entrega"),
+  latitud: document.getElementById("latitud_entrega"),
+  longitud: document.getElementById("longitud_entrega"),
+  btnGps: document.getElementById("btn-gps"),
+  gpsEstado: document.getElementById("gps-estado"),
+  btnEnviarPedido: document.getElementById("btn-enviar-pedido"),
+  estadoPedido: document.getElementById("estado-pedido"),
 
-function getDeviceId() {
-  let id = window.localStorage.getItem("asados_device_id");
-  if (!id) {
-    id = "dev-" + Math.random().toString(36).slice(2, 12);
-    window.localStorage.setItem("asados_device_id", id);
-  }
-  return id;
+  vistaCliente: document.getElementById("vista-cliente"),
+  btnToggleAdmin: document.getElementById("btn-toggle-admin"),
+  adminLoginBox: document.getElementById("admin-login-box"),
+  adminLoginForm: document.getElementById("admin-login-form"),
+  adminUsuario: document.getElementById("admin_usuario"),
+  adminTokenInput: document.getElementById("admin_token"),
+  btnVolverCliente: document.getElementById("btn-volver-cliente"),
+  estadoLogin: document.getElementById("estado-login"),
+
+  adminPanel: document.getElementById("admin-panel"),
+  btnCerrarAdmin: document.getElementById("btn-cerrar-admin"),
+  nuevoTurno: document.getElementById("nuevo_turno"),
+  btnGuardarTurno: document.getElementById("btn-guardar-turno"),
+  stockPlatilloId: document.getElementById("stock_platillo_id"),
+  stockTurno: document.getElementById("stock_turno"),
+  stockCantidad: document.getElementById("stock_cantidad"),
+  btnRegistrarTanda: document.getElementById("btn-registrar-tanda"),
+  estadoAdmin: document.getElementById("estado-admin"),
+};
+
+function mostrarMensaje(box, texto, esError = false) {
+  if (!box) return;
+  box.style.display = "block";
+  box.style.borderColor = esError ? "#ff1e8a" : "#4cc9f0";
+  box.textContent = texto;
 }
 
-function mostrarMensaje(el, texto) {
-  el.style.display = "block";
-  el.textContent = texto;
+function formatoDinero(valor) {
+  return `$${Number(valor || 0).toFixed(2)}`;
 }
 
 async function cargarMenu() {
   try {
     const res = await fetch(`${API_BASE}/menu`);
-    if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
-    menuData = await res.json();
-    turnoBadge.textContent = `Turno: ${menuData.turno_actual}`;
-    document.getElementById("nuevo_turno").value = menuData.turno_actual;
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    state.turnoActual = data.turno_actual || "almuerzo";
+    state.precioDelivery = Number(data.precio_delivery_actual || 0);
+    state.menu = Array.isArray(data.platillos) ? data.platillos : [];
+
+    if (el.turnoBadge) {
+      el.turnoBadge.textContent = `Turno: ${state.turnoActual}`;
+    }
+    if (el.nuevoTurno) {
+      el.nuevoTurno.value = state.turnoActual;
+    }
+
     renderMenu();
+    sincronizarCarritoConMenu();
     renderCarrito();
   } catch (err) {
-    mostrarMensaje(estadoPedido, `No se pudo cargar el menú: ${err.message}`);
+    if (el.turnoBadge) {
+      el.turnoBadge.textContent = "Turno: sin conexión";
+    }
+    if (el.menuGrid) {
+      el.menuGrid.innerHTML = `<div class="msg-estado">No se pudo cargar el menú desde ${API_BASE}/menu (${err.message}). Verifica que FastAPI esté corriendo.</div>`;
+    }
   }
 }
 
 function renderMenu() {
-  menuGrid.innerHTML = "";
-  if (!menuData || !menuData.platillos.length) {
-    menuGrid.innerHTML = `<p class="card-meta">No hay platillos activos en este momento.</p>`;
+  if (!el.menuGrid) return;
+  if (!state.menu.length) {
+    el.menuGrid.innerHTML = `<div class="msg-estado">No hay platillos activos en este turno.</div>`;
     return;
   }
 
-  menuData.platillos.forEach((plato) => {
-    const agotado = plato.stock_disponible <= 0;
-    const bajo = plato.stock_disponible > 0 && plato.stock_disponible <= 4;
-    const stockClass = agotado ? "stock-agotado" : bajo ? "stock-bajo" : "stock-ok";
-    const stockTexto = agotado ? "Agotado" : `Disponibles: ${plato.stock_disponible}`;
+  el.menuGrid.innerHTML = state.menu
+    .map((plato) => {
+      const stock = Number(plato.stock_disponible ?? 0);
+      const agotado = stock <= 0;
+      const stockClase = agotado ? "stock-agotado" : stock <= 5 ? "stock-bajo" : "stock-ok";
+      const stockTexto = agotado ? "Agotado" : `Disponibles: ${stock}`;
+      const extras = [
+        plato.cantidad_tortillas ? `${plato.cantidad_tortillas} tortillas` : null,
+        plato.incluye_queso_toreado ? "Queso toreado" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
 
-    const extras = [
-      `Guarnición: ${plato.guarnicion_actual}`,
-      `Tortillas: ${plato.cantidad_tortillas}`,
-      plato.incluye_queso_toreado ? "Incluye queso toreado" : null,
-    ].filter(Boolean);
+      return `
+        <article class="card">
+          <div>
+            <div class="card-header">
+              <h3 class="card-title">#${plato.id} · ${plato.nombre}</h3>
+              <span class="precio-badge">${formatoDinero(plato.precio_actual)}</span>
+            </div>
+            <div class="card-meta" style="margin-top: 0.45rem;">
+              ${plato.descripcion ? `<p>${plato.descripcion}</p>` : ""}
+              ${extras ? `<p>${extras}</p>` : ""}
+              <p class="${stockClase}">${stockTexto}</p>
+            </div>
+          </div>
+          <button
+            class="btn btn-fucsia"
+            type="button"
+            data-add-id="${plato.id}"
+            ${agotado ? "disabled" : ""}
+          >
+            ${agotado ? "Sin existencia" : "Agregar al pedido"}
+          </button>
+        </article>
+      `;
+    })
+    .join("");
 
-    const card = document.createElement("article");
-    card.className = "card";
-    card.innerHTML = `
-      <div>
-        <div class="card-header">
-          <h3 class="card-title">${plato.nombre}</h3>
-          <span class="precio-badge">$${Number(plato.precio_actual).toFixed(2)}</span>
-        </div>
-        <div class="card-meta" style="margin-top: 0.5rem;">
-          ${extras.map((e) => `<span>${e}</span>`).join("")}
-          <span class="${stockClass}">${stockTexto}</span>
-        </div>
-      </div>
-      <button class="btn btn-rosado" type="button" ${agotado ? "disabled" : ""} data-id="${plato.id}">
-        ${agotado ? "Sin stock" : "Agregar al pedido"}
-      </button>
-    `;
-
-    const btn = card.querySelector("button");
-    if (btn && !agotado) {
-      btn.addEventListener("click", () => agregarAlCarrito(plato));
-    }
-    menuGrid.appendChild(card);
+  el.menuGrid.querySelectorAll("[data-add-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.getAttribute("data-add-id"));
+      agregarAlCarrito(id);
+    });
   });
 }
 
-function agregarAlCarrito(plato) {
-  const existente = carrito.find((item) => item.platillo_id === plato.id);
-  const cantidadActual = existente ? existente.cantidad : 0;
-  if (cantidadActual + 1 > plato.stock_disponible) {
-    mostrarMensaje(estadoPedido, `Solo quedan ${plato.stock_disponible} porciones de ${plato.nombre}.`);
-    return;
-  }
+function agregarAlCarrito(platilloId) {
+  const plato = state.menu.find((p) => Number(p.id) === Number(platilloId));
+  if (!plato) return;
+  const stockMax = Number(plato.stock_disponible ?? 0);
+  if (stockMax <= 0) return;
+
+  const existente = state.carrito.find((item) => item.platillo_id === plato.id);
   if (existente) {
-    existente.cantidad += 1;
+    if (existente.cantidad < stockMax) {
+      existente.cantidad += 1;
+    } else {
+      mostrarMensaje(el.estadoPedido, `Solo hay ${stockMax} disponibles de ${plato.nombre}.`, true);
+      return;
+    }
   } else {
-    carrito.push({
+    state.carrito.push({
       platillo_id: plato.id,
       nombre: plato.nombre,
-      precio: Number(plato.precio_actual),
+      precio_referencia: Number(plato.precio_actual || 0),
       cantidad: 1,
+      stock_disponible: stockMax,
     });
   }
   renderCarrito();
 }
 
-function quitarDelCarrito(platilloId) {
-  carrito = carrito.filter((item) => item.platillo_id !== platilloId);
+function cambiarCantidad(platilloId, delta) {
+  const idx = state.carrito.findIndex((i) => i.platillo_id === platilloId);
+  if (idx === -1) return;
+  const item = state.carrito[idx];
+  const nuevaCant = item.cantidad + delta;
+
+  if (nuevaCant <= 0) {
+    state.carrito.splice(idx, 1);
+  } else if (nuevaCant <= item.stock_disponible) {
+    item.cantidad = nuevaCant;
+  } else {
+    mostrarMensaje(el.estadoPedido, `Stock máximo alcanzado para ${item.nombre}.`, true);
+  }
   renderCarrito();
 }
 
+function sincronizarCarritoConMenu() {
+  state.carrito = state.carrito
+    .map((item) => {
+      const fresco = state.menu.find((p) => Number(p.id) === Number(item.platillo_id));
+      if (!fresco || Number(fresco.stock_disponible ?? 0) <= 0) return null;
+      const stockMax = Number(fresco.stock_disponible);
+      return {
+        ...item,
+        nombre: fresco.nombre,
+        precio_referencia: Number(fresco.precio_actual || 0),
+        stock_disponible: stockMax,
+        cantidad: Math.min(item.cantidad, stockMax),
+      };
+    })
+    .filter(Boolean);
+}
+
 function renderCarrito() {
-  if (!carrito.length) {
-    carritoLista.innerHTML = `<p style="color: var(--text-secundario); font-size: 0.9rem;">Aún no has agregado platillos.</p>`;
-    resumenTotales.innerHTML = "";
+  if (!el.carritoLista || !el.resumenTotales) return;
+
+  if (!state.carrito.length) {
+    el.carritoLista.innerHTML = `<p style="color: var(--text-secundario); font-size: 0.9rem;">Aún no has agregado platillos.</p>`;
+    el.resumenTotales.innerHTML = "";
     return;
   }
 
-  carritoLista.innerHTML = carrito
+  el.carritoLista.innerHTML = state.carrito
     .map(
       (item) => `
       <div class="carrito-item">
         <div>
           <strong>${item.nombre}</strong>
-          <div style="font-size: 0.85rem; color: var(--text-secundario);">
-            ${item.cantidad} x $${item.precio.toFixed(2)} = $${(item.cantidad * item.precio).toFixed(2)}
+          <div style="font-size: 0.82rem; color: var(--text-secundario);">
+            Ref.: ${formatoDinero(item.precio_referencia)} c/u
           </div>
         </div>
-        <button class="btn btn-morado" type="button" data-remove="${item.platillo_id}" style="padding: 0.35rem 0.65rem; font-size: 0.82rem;">
-          Quitar
-        </button>
+        <div style="display: flex; align-items: center; gap: 0.45rem;">
+          <button class="btn btn-morado" type="button" data-dec="${item.platillo_id}">-</button>
+          <span>${item.cantidad}</span>
+          <button class="btn btn-morado" type="button" data-inc="${item.platillo_id}">+</button>
+        </div>
       </div>
     `
     )
     .join("");
 
-  carritoLista.querySelectorAll("[data-remove]").forEach((btn) => {
-    btn.addEventListener("click", () => quitarDelCarrito(Number(btn.dataset.remove)));
-  });
+  el.carritoLista.querySelectorAll("[data-dec]").forEach((b) =>
+    b.addEventListener("click", () => cambiarCantidad(Number(b.getAttribute("data-dec")), -1))
+  );
+  el.carritoLista.querySelectorAll("[data-inc]").forEach((b) =>
+    b.addEventListener("click", () => cambiarCantidad(Number(b.getAttribute("data-inc")), 1))
+  );
 
-  const subtotal = carrito.reduce((acc, item) => acc + item.cantidad * item.precio, 0);
-  const esDomicilio = tipoEntregaSelect.value === "domicilio";
-  const delivery = esDomicilio && menuData ? Number(menuData.precio_delivery_actual) : 0;
-  const total = subtotal + delivery;
+  const subtotalRef = state.carrito.reduce(
+    (acc, item) => acc + item.precio_referencia * item.cantidad,
+    0
+  );
+  const esDomicilio = el.tipoEntrega && el.tipoEntrega.value === "domicilio";
+  const envioRef = esDomicilio ? state.precioDelivery : 0;
+  const totalRef = subtotalRef + envioRef;
 
-  resumenTotales.innerHTML = `
-    <div style="margin-top: 0.6rem; font-size: 0.92rem; color: var(--text-secundario); display: flex; justify-content: space-between;">
-      <span>Subtotal</span>
-      <span>$${subtotal.toFixed(2)}</span>
-    </div>
-    <div style="font-size: 0.92rem; color: var(--celeste); display: flex; justify-content: space-between;">
-      <span>Envío (${esDomicilio ? "Domicilio" : "Para llevar"})</span>
-      <span>$${delivery.toFixed(2)}</span>
+  el.resumenTotales.innerHTML = `
+    <div style="margin-top: 0.65rem; font-size: 0.9rem; color: var(--text-secundario);">
+      <div>Subtotal estimado: <strong>${formatoDinero(subtotalRef)}</strong></div>
+      <div>Envío (${esDomicilio ? "a domicilio" : "para llevar"}): <strong>${formatoDinero(envioRef)}</strong></div>
     </div>
     <div class="total-fila">
-      <span>Total a pagar</span>
-      <span>$${total.toFixed(2)}</span>
+      <span>Total estimado (confirmado en servidor)</span>
+      <span>${formatoDinero(totalRef)}</span>
     </div>
   `;
 }
 
-tipoEntregaSelect.addEventListener("change", () => {
-  gpsBox.style.display = tipoEntregaSelect.value === "domicilio" ? "grid" : "none";
-  renderCarrito();
-});
-
-document.getElementById("btn-gps").addEventListener("click", () => {
+function obtenerUbicacionGps() {
   if (!navigator.geolocation) {
-    mostrarMensaje(estadoPedido, "Este navegador no soporta geolocalización.");
+    mostrarMensaje(el.estadoPedido, "Este dispositivo no soporta geolocalización.", true);
     return;
   }
+  if (el.gpsEstado) el.gpsEstado.textContent = "Obteniendo ubicación...";
+
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      document.getElementById("latitud_entrega").value = pos.coords.latitude.toFixed(6);
-      document.getElementById("longitud_entrega").value = pos.coords.longitude.toFixed(6);
-      mostrarMensaje(estadoPedido, "Ubicación GPS obtenida.");
+      if (el.latitud) el.latitud.value = pos.coords.latitude.toFixed(6);
+      if (el.longitud) el.longitud.value = pos.coords.longitude.toFixed(6);
+      if (el.gpsEstado) {
+        el.gpsEstado.textContent = "Ubicación adjuntada para envío.";
+      }
     },
     (err) => {
-      mostrarMensaje(estadoPedido, `No se pudo obtener GPS: ${err.message}`);
-    }
+      if (el.gpsEstado) {
+        el.gpsEstado.textContent = `No se pudo obtener GPS (${err.message}). Puedes continuar con tu dirección.`;
+      }
+    },
+    { enableHighAccuracy: true, timeout: 10000 }
   );
-});
+}
 
-pedidoForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!carrito.length) {
-    mostrarMensaje(estadoPedido, "Agrega al menos un platillo antes de enviar el pedido.");
+async function enviarPedido(event) {
+  event.preventDefault();
+  if (!state.carrito.length) {
+    mostrarMensaje(el.estadoPedido, "Agrega al menos un platillo antes de confirmar el pedido.", true);
     return;
   }
 
-  const esDomicilio = tipoEntregaSelect.value === "domicilio";
-  const latVal = document.getElementById("latitud_entrega").value;
-  const lonVal = document.getElementById("longitud_entrega").value;
+  const formData = new FormData(el.pedidoForm);
+  const latVal = el.latitud && el.latitud.value ? Number(el.latitud.value) : null;
+  const lonVal = el.longitud && el.longitud.value ? Number(el.longitud.value) : null;
 
+  // Nunca se envían precios desde el cliente: solo platillo_id y cantidad.
   const payload = {
-    identificador_dispositivo: getDeviceId(),
-    nombre_completo: document.getElementById("nombre_completo").value.trim(),
-    telefono: document.getElementById("telefono").value.trim(),
-    direccion_texto: document.getElementById("direccion_texto").value.trim(),
-    consentimiento_datos: document.getElementById("consentimiento_datos").checked,
-    tipo_entrega: tipoEntregaSelect.value,
-    rango_estimado_texto: document.getElementById("rango_estimado_texto").value.trim() || null,
-    direccion_entrega: esDomicilio ? document.getElementById("direccion_texto").value.trim() : null,
-    latitud_entrega: esDomicilio && latVal !== "" ? Number(latVal) : null,
-    longitud_entrega: esDomicilio && lonVal !== "" ? Number(lonVal) : null,
-    items: carrito.map((item) => ({
+    nombre_completo: String(formData.get("nombre_completo") || "").trim(),
+    telefono: String(formData.get("telefono") || "").trim(),
+    tipo_entrega: String(formData.get("tipo_entrega") || "domicilio"),
+    direccion_texto: String(formData.get("direccion_texto") || "").trim(),
+    rango_estimado_texto: String(formData.get("rango_estimado_texto") || "").trim() || null,
+    hora_deseada: String(formData.get("rango_estimado_texto") || "").trim() || null,
+    latitud_entrega: latVal,
+    longitud_entrega: lonVal,
+    consentimiento_datos: Boolean(formData.get("consentimiento_datos")),
+    items: state.carrito.map((item) => ({
       platillo_id: item.platillo_id,
       cantidad: item.cantidad,
     })),
   };
+
+  if (el.btnEnviarPedido) el.btnEnviarPedido.disabled = true;
 
   try {
     const res = await fetch(`${API_BASE}/pedidos`, {
@@ -218,28 +316,56 @@ pedidoForm.addEventListener("submit", async (e) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || `Error HTTP ${res.status}`);
+      throw new Error(data.detail || `Error al procesar pedido (${res.status})`);
     }
-    carrito = [];
+
+    state.carrito = [];
+    renderCarrito();
+    el.pedidoForm.reset();
+    if (el.latitud) el.latitud.value = "";
+    if (el.longitud) el.longitud.value = "";
+    if (el.gpsEstado) el.gpsEstado.textContent = "Opcional para validar cobertura de envío.";
+
     mostrarMensaje(
-      estadoPedido,
-      `Pedido #${data.pedido_id} registrado (${data.estado_actual}). Total: $${Number(data.total_pagar).toFixed(2)}`
+      el.estadoPedido,
+      `Pedido #${data.pedido_id} registrado (${data.estado_actual}). Total oficial servidor: ${formatoDinero(data.total_pagar)}.`
     );
     await cargarMenu();
   } catch (err) {
-    mostrarMensaje(estadoPedido, `Error al crear pedido: ${err.message}`);
+    mostrarMensaje(el.estadoPedido, err.message, true);
+  } finally {
+    if (el.btnEnviarPedido) el.btnEnviarPedido.disabled = false;
   }
-});
+}
 
-document.getElementById("btn-toggle-admin").addEventListener("click", () => {
-  adminPanel.style.display = adminPanel.style.display === "none" ? "block" : "none";
-});
+function mostrarVistaCliente() {
+  if (el.vistaCliente) el.vistaCliente.style.display = "block";
+  if (el.adminLoginBox) el.adminLoginBox.style.display = "none";
+  if (el.adminPanel) el.adminPanel.style.display = "none";
+}
 
-document.getElementById("btn-guardar-turno").addEventListener("click", async () => {
-  const token = document.getElementById("admin_token").value.trim();
-  const turno = document.getElementById("nuevo_turno").value;
+function abrirFlujoAdmin() {
+  if (el.vistaCliente) el.vistaCliente.style.display = "none";
+  if (state.adminToken) {
+    if (el.adminLoginBox) el.adminLoginBox.style.display = "none";
+    if (el.adminPanel) el.adminPanel.style.display = "block";
+  } else {
+    if (el.adminLoginBox) el.adminLoginBox.style.display = "block";
+    if (el.adminPanel) el.adminPanel.style.display = "none";
+  }
+}
+
+async function iniciarSesionAdmin(event) {
+  event.preventDefault();
+  const token = (el.adminTokenInput ? el.adminTokenInput.value : "").trim();
+  if (!token) {
+    mostrarMensaje(el.estadoLogin, "Ingresa el token de administrador.", true);
+    return;
+  }
+
+  // Validamos el token contra un endpoint protegido del backend antes de mostrar el panel
   try {
     const res = await fetch(`${API_BASE}/admin/turno`, {
       method: "POST",
@@ -247,47 +373,118 @@ document.getElementById("btn-guardar-turno").addEventListener("click", async () 
         "Content-Type": "application/json",
         "X-Admin-Token": token,
       },
+      body: JSON.stringify({ turno_actual: state.turnoActual }),
+    });
+    if (!res.ok) {
+      throw new Error("Credenciales o token de administrador inválidos.");
+    }
+    state.adminToken = token;
+    sessionStorage.setItem("asados_admin_token", token);
+    if (el.adminTokenInput) el.adminTokenInput.value = "";
+    if (el.adminLoginBox) el.adminLoginBox.style.display = "none";
+    if (el.adminPanel) el.adminPanel.style.display = "block";
+    mostrarMensaje(el.estadoAdmin, "Sesión de administrador verificada.");
+  } catch (err) {
+    mostrarMensaje(el.estadoLogin, err.message, true);
+  }
+}
+
+function cerrarSesionAdmin() {
+  state.adminToken = "";
+  sessionStorage.removeItem("asados_admin_token");
+  mostrarVistaCliente();
+}
+
+async function aplicarTurnoAdmin() {
+  if (!state.adminToken) {
+    abrirFlujoAdmin();
+    return;
+  }
+  const turno = el.nuevoTurno ? el.nuevoTurno.value : "almuerzo";
+  try {
+    const res = await fetch(`${API_BASE}/admin/turno`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Token": state.adminToken,
+      },
       body: JSON.stringify({ turno_actual: turno }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
-    mostrarMensaje(estadoAdmin, `Turno actualizado a '${data.turno_actual}'.`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Error ${res.status}`);
+    }
+    mostrarMensaje(el.estadoAdmin, `Turno activo actualizado a: ${data.turno_actual}`);
     await cargarMenu();
   } catch (err) {
-    mostrarMensaje(estadoAdmin, `Error al cambiar turno: ${err.message}`);
+    mostrarMensaje(el.estadoAdmin, err.message, true);
   }
-});
+}
 
-document.getElementById("btn-registrar-tanda").addEventListener("click", async () => {
-  const token = document.getElementById("admin_token").value.trim();
-  const platilloId = Number(document.getElementById("stock_platillo_id").value);
-  const turno = document.getElementById("stock_turno").value;
-  const cantidad = Number(document.getElementById("stock_cantidad").value);
+async function registrarTandaAdmin() {
+  if (!state.adminToken) {
+    abrirFlujoAdmin();
+    return;
+  }
+  const platilloId = Number(el.stockPlatilloId ? el.stockPlatilloId.value : 1);
+  const turno = el.stockTurno ? el.stockTurno.value : "reabastecimiento";
+  const cantidad = Number(el.stockCantidad ? el.stockCantidad.value : 0);
 
   try {
     const res = await fetch(`${API_BASE}/admin/stock/tanda`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Admin-Token": token,
+        "X-Admin-Token": state.adminToken,
       },
       body: JSON.stringify({
         platillo_id: platilloId,
         turno,
         cantidad_agregada: cantidad,
-        nota: "Tanda desde panel PWA",
+        nota: "Ajuste desde PWA Admin",
       }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Error ${res.status}`);
+    }
     mostrarMensaje(
-      estadoAdmin,
-      `Stock de '${data.platillo.nombre}' ahora es ${data.platillo.stock_disponible} (delta ${data.delta_aplicado}).`
+      el.estadoAdmin,
+      `Stock actualizado: ${data.nombre || `Platillo #${platilloId}`} -> ${data.stock_disponible} disponibles.`
     );
     await cargarMenu();
   } catch (err) {
-    mostrarMensaje(estadoAdmin, `Error en tanda: ${err.message}`);
+    mostrarMensaje(el.estadoAdmin, err.message, true);
   }
-});
+}
 
+if (el.tipoEntrega) {
+  el.tipoEntrega.addEventListener("change", renderCarrito);
+}
+if (el.btnGps) {
+  el.btnGps.addEventListener("click", obtenerUbicacionGps);
+}
+if (el.pedidoForm) {
+  el.pedidoForm.addEventListener("submit", enviarPedido);
+}
+if (el.btnToggleAdmin) {
+  el.btnToggleAdmin.addEventListener("click", abrirFlujoAdmin);
+}
+if (el.btnVolverCliente) {
+  el.btnVolverCliente.addEventListener("click", mostrarVistaCliente);
+}
+if (el.adminLoginForm) {
+  el.adminLoginForm.addEventListener("submit", iniciarSesionAdmin);
+}
+if (el.btnCerrarAdmin) {
+  el.btnCerrarAdmin.addEventListener("click", cerrarSesionAdmin);
+}
+if (el.btnGuardarTurno) {
+  el.btnGuardarTurno.addEventListener("click", aplicarTurnoAdmin);
+}
+if (el.btnRegistrarTanda) {
+  el.btnRegistrarTanda.addEventListener("click", registrarTandaAdmin);
+}
+
+renderCarrito();
 cargarMenu();

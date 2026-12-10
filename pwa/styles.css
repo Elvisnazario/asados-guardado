@@ -3,18 +3,19 @@
   --bg-surface: #2f0d31;
   --bg-card: #3b123e;
   --bg-input: #1b051c;
-  --border-morado: #632769;
+  --border-morado: #6e2975;
+  --border-fucsia: #ff1e8a;
 
-  --text-principal: #f8f2fa;
-  --text-secundario: #d8bce0;
+  --text-principal: #fbf5fc;
+  --text-secundario: #dec2e6;
 
   --morado: #a855f7;
   --morado-suave: #7e22ce;
   --celeste: #4cc9f0;
   --celeste-suave: rgba(76, 201, 240, 0.14);
-  --rosado: #ff70a6;
-  --rosado-hover: #ff5494;
-  --rosado-suave: rgba(255, 112, 166, 0.16);
+  --fucsia: #ff1e8a;
+  --fucsia-hover: #d81170;
+  --fucsia-suave: rgba(255, 30, 138, 0.18);
 }
 
 * {
@@ -28,80 +29,128 @@ body {
   background-color: var(--bg-terminal);
   color: var(--text-principal);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  line-height: 1.5;
+  line-height: 1.45;
   min-height: 100vh;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+img {
+  max-width: 100%;
+  display: block;
 }
 
 .app-shell {
-  max-width: 960px;
+  width: 100%;
+  max-width: 980px;
   margin: 0 auto;
-  padding: 1rem;
-  padding-bottom: 5rem;
+  padding: 0.95rem;
+  padding-bottom: 4rem;
 }
 
 .topbar {
-  background: linear-gradient(135deg, var(--bg-surface) 0%, #38103b 100%);
-  border: 1px solid var(--border-morado);
-  border-radius: 14px;
+  background: linear-gradient(135deg, var(--bg-surface) 0%, #421144 65%, #4f0f38 100%);
+  border: 1px solid var(--border-fucsia);
+  border-radius: 16px;
   padding: 1rem 1.2rem;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 1.25rem;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.brand-logo {
+  width: 285px;
+  height: 285px;
+  max-width: 100%;
+  border-radius: 18px;
+  object-fit: contain;
+  border: 2px solid var(--fucsia);
+  background-color: var(--bg-input);
+  padding: 6px;
+  flex-shrink: 0;
 }
 
 .brand-title {
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--rosado);
-  letter-spacing: 0.3px;
+  font-size: 1.75rem;
+  font-weight: 800;
+  color: var(--fucsia);
+  line-height: 1.15;
 }
 
 .brand-sub {
-  font-size: 0.88rem;
+  font-size: 0.98rem;
   color: var(--celeste);
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+
+.versiculo-banner {
+  background-color: var(--fucsia-suave);
+  border: 1px solid rgba(255, 30, 138, 0.4);
+  border-left: 3px solid var(--fucsia);
+  border-radius: 10px;
+  padding: 0.5rem 0.85rem;
+  margin-bottom: 1rem;
+  font-style: italic;
+  color: var(--text-secundario);
+  font-size: 0.78rem;
+}
+
+.versiculo-cita {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--fucsia);
+  margin-left: 0.25rem;
 }
 
 .turno-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.35rem 0.8rem;
+  padding: 0.34rem 0.78rem;
   border-radius: 999px;
-  font-size: 0.85rem;
-  font-weight: 600;
+  font-size: 0.82rem;
+  font-weight: 700;
   background-color: var(--celeste-suave);
   color: var(--celeste);
   border: 1px solid var(--celeste);
 }
 
 .section-title {
-  font-size: 1.1rem;
+  font-size: 1.08rem;
   font-weight: 700;
-  color: var(--celeste);
-  margin: 1.25rem 0 0.75rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  color: var(--fucsia);
+  margin: 1.1rem 0 0.7rem;
 }
 
 .menu-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 0.9rem;
 }
 
 .card {
   background-color: var(--bg-card);
   border: 1px solid var(--border-morado);
-  border-radius: 14px;
-  padding: 1rem;
+  border-radius: 12px;
+  padding: 0.95rem;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.7rem;
+}
+
+.card:hover {
+  border-color: var(--fucsia);
 }
 
 .card-header {
@@ -112,28 +161,27 @@ body {
 }
 
 .card-title {
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 700;
-  color: var(--text-principal);
 }
 
 .precio-badge {
-  background-color: var(--rosado-suave);
-  color: var(--rosado);
-  border: 1px solid var(--rosado);
+  background-color: var(--fucsia-suave);
+  color: var(--fucsia);
+  border: 1px solid var(--fucsia);
   border-radius: 8px;
-  padding: 0.2rem 0.55rem;
+  padding: 0.18rem 0.5rem;
   font-weight: 700;
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   white-space: nowrap;
 }
 
 .card-meta {
-  font-size: 0.88rem;
+  font-size: 0.85rem;
   color: var(--text-secundario);
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.2rem;
 }
 
 .stock-ok {
@@ -141,38 +189,28 @@ body {
   font-weight: 600;
 }
 
-.stock-bajo {
-  color: var(--rosado);
-  font-weight: 700;
-}
-
+.stock-bajo,
 .stock-agotado {
-  color: #e89ac7;
+  color: var(--fucsia);
   font-weight: 700;
-  opacity: 0.8;
 }
 
 .btn {
   border: none;
   border-radius: 10px;
-  padding: 0.65rem 1rem;
-  font-size: 0.95rem;
+  padding: 0.62rem 0.95rem;
+  font-size: 0.92rem;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 0.08s ease, background-color 0.15s ease;
 }
 
-.btn:active {
-  transform: scale(0.98);
+.btn-fucsia {
+  background-color: var(--fucsia);
+  color: #ffffff;
 }
 
-.btn-rosado {
-  background-color: var(--rosado);
-  color: #1d041e;
-}
-
-.btn-rosado:hover {
-  background-color: var(--rosado-hover);
+.btn-fucsia:hover {
+  background-color: var(--fucsia-hover);
 }
 
 .btn-celeste {
@@ -201,7 +239,7 @@ body {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 0.75rem;
   margin-top: 0.5rem;
 }
@@ -209,11 +247,11 @@ body {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.28rem;
 }
 
 .field label {
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   color: var(--celeste);
   font-weight: 600;
 }
@@ -221,6 +259,7 @@ body {
 .field input,
 .field select,
 .field textarea {
+  width: 100%;
   background-color: var(--bg-input);
   color: var(--text-principal);
   border: 1px solid var(--border-morado);
@@ -233,33 +272,60 @@ body {
 .field select:focus,
 .field textarea:focus {
   outline: none;
-  border-color: var(--rosado);
+  border-color: var(--fucsia);
 }
 
 .carrito-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.55rem 0;
-  border-bottom: 1px solid rgba(168, 85, 247, 0.25);
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgba(255, 30, 138, 0.25);
   gap: 0.5rem;
 }
 
 .total-fila {
   display: flex;
   justify-content: space-between;
-  font-size: 1.1rem;
+  font-size: 1.08rem;
   font-weight: 700;
-  color: var(--rosado);
-  margin-top: 0.75rem;
+  color: var(--fucsia);
+  margin-top: 0.7rem;
 }
 
 .msg-estado {
   margin-top: 0.75rem;
   padding: 0.7rem 0.9rem;
   border-radius: 10px;
-  font-size: 0.9rem;
-  background-color: var(--celeste-suave);
-  border: 1px solid var(--celeste);
-  color: var(--text-principal);
+  font-size: 0.88rem;
+  background-color: var(--fucsia-suave);
+  border: 1px solid var(--fucsia);
+}
+
+@media (max-width: 600px) {
+  .topbar {
+    justify-content: center;
+    text-align: center;
+  }
+
+  .brand-group {
+    flex-direction: column;
+    justify-content: center;
+    width: 100%;
+    gap: 0.75rem;
+  }
+
+  .brand-logo {
+    width: 315px;
+    height: 315px;
+    margin: 0 auto;
+  }
+
+  .brand-title {
+    font-size: 1.5rem;
+  }
+
+  .menu-grid {
+    grid-template-columns: 1fr;
+  }
 }
