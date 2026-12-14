@@ -1,13 +1,14 @@
-from datetime import time
-from typing import Literal, Optional
+from datetime import date, datetime, time, timedelta, timezone
 import os
-from fastapi import FastAPI, Header, HTTPException
+from typing import Literal, Optional
+
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .db import calcular_distancia_metros, get_connection
 
-app = FastAPI(title="Asados Guardado API", version="1.1.0")
+app = FastAPI(title="Asados Guardado API", version="1.5.0")
 
 cors_origins = [
     origin.strip()
@@ -31,9 +32,29 @@ class TurnoPayload(BaseModel):
 class MovimientoStockPayload(BaseModel):
     platillo_id: int = Field(..., gt=0)
     turno: Literal["almuerzo", "cena", "reabastecimiento"]
-    cantidad_agregada: int
+    cantidad_agregada: int = 0
     nuevo_stock_exacto: Optional[int] = Field(default=None, ge=0)
     nota: Optional[str] = Field(default=None, max_length=150)
+
+
+class VentaPresencialPayload(BaseModel):
+    platillo_id: int = Field(..., gt=0)
+    cantidad: int = Field(..., gt=0)
+    turno: Optional[Literal["almuerzo", "cena"]] = None
+    nota: Optional[str] = Field(default=None, max_length=150)
+
+
+class ActualizarPrecioPayload(BaseModel):
+    precio_actual: float = Field(..., ge=0)
+
+
+class ActualizarEstadoPedidoPayload(BaseModel):
+    estado_actual: Literal["finalizado", "cancelado"]
+
+
+class SolicitudClientePedidoPayload(BaseModel):
+    solicitud: Literal["solicitud_finalizar", "solicitud_cancelar"]
+    motivo: Optional[str] = Field(default=None, max_length=250)
 
 
 class ItemPedidoPayload(BaseModel):
@@ -50,7 +71,7 @@ class CrearPedidoPayload(BaseModel):
     consentimiento_datos: bool
     tipo_entrega: Literal["domicilio", "para_llevar"]
     hora_deseada: Optional[time] = None
-    rango_estimado_texto: Optional[str] = Field(default=None, max_length=40)
+    rango_estimado_texto: Optional[str] = Field(default=None, max_length=250)
     direccion_entrega: Optional[str] = None
     latitud_entrega: Optional[float] = Field(default=None, ge=-90, le=90)
     longitud_entrega: Optional[float] = Field(default=None, ge=-180, le=180)
@@ -63,9 +84,74 @@ def verificar_admin(x_admin_token: Optional[str] = Header(default=None)):
         raise HTTPException(status_code=401, detail="No autorizado")
 
 
+def asegurar_tabla_ventas_presenciales(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ventas_presenciales (
+            id SERIAL PRIMARY KEY,
+            platillo_id INTEGER NOT NULL REFERENCES platillos(id) ON DELETE RESTRICT,
+            turno VARCHAR(20) NOT NULL DEFAULT 'almuerzo',
+            cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+            precio_unitario NUMERIC(8,2) NOT NULL CHECK (precio_unitario >= 0),
+            total_venta NUMERIC(8,2) NOT NULL CHECK (total_venta >= 0),
+            nota VARCHAR(150),
+            creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """
+    )
+
+
+def resolver_rango_periodo(periodo: str, fecha_str: Optional[str]) -> tuple[datetime, datetime, str]:
+    ahora = datetime.now(timezone.utc)
+    inicio_hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if periodo == "ayer":
+        inicio = inicio_hoy - timedelta(days=1)
+        fin = inicio_hoy
+        return inicio, fin, f"Ayer ({inicio.strftime('%Y-%m-%d')})"
+
+    if periodo == "fecha":
+        if not fecha_str:
+            raise HTTPException(status_code=400, detail="Selecciona una fecha válida")
+        try:
+            fecha_obj = date.fromisoformat(fecha_str)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Formato de fecha inválido (usa AAAA-MM-DD)")
+        inicio = datetime(fecha_obj.year, fecha_obj.month, fecha_obj.day, tzinfo=timezone.utc)
+        fin = inicio + timedelta(days=1)
+        return inicio, fin, f"Fecha {fecha_obj.isoformat()}"
+
+    if periodo == "semana":
+        inicio = inicio_hoy - timedelta(days=ahora.weekday())
+        fin = inicio + timedelta(days=7)
+        return inicio, fin, "Esta semana"
+
+    if periodo == "semana_pasada":
+        inicio_semana_actual = inicio_hoy - timedelta(days=ahora.weekday())
+        inicio = inicio_semana_actual - timedelta(days=7)
+        fin = inicio_semana_actual
+        return inicio, fin, "Semana pasada"
+
+    if periodo == "mes":
+        inicio = inicio_hoy.replace(day=1)
+        if inicio.month == 12:
+            fin = inicio.replace(year=inicio.year + 1, month=1, day=1)
+        else:
+            fin = inicio.replace(month=inicio.month + 1, day=1)
+        return inicio, fin, "Este mes"
+
+    return inicio_hoy, inicio_hoy + timedelta(days=1), f"Hoy ({inicio_hoy.strftime('%Y-%m-%d')})"
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "servicio": "asados-guardado"}
+
+
+@app.get("/admin/sesion")
+def verificar_sesion_admin(x_admin_token: Optional[str] = Header(default=None)):
+    verificar_admin(x_admin_token)
+    return {"autenticado": True}
 
 
 @app.get("/menu")
@@ -75,7 +161,7 @@ def obtener_menu():
             cur.execute("SELECT * FROM configuracion_operativa WHERE id = 1;")
             config = cur.fetchone()
             if not config:
-                raise HTTPException(status_code=404, detail="Configuracion no encontrada")
+                raise HTTPException(status_code=404, detail="Configuración no encontrada")
 
             turno = config["turno_actual"]
             cur.execute(
@@ -120,8 +206,23 @@ def cambiar_turno(
                 (payload.turno_actual,),
             )
             updated = cur.fetchone()
+
+            cur.execute(
+                """
+                UPDATE platillos
+                SET stock_disponible = 0, actualizado_en = NOW();
+                """
+            )
+            platillos_reiniciados = cur.rowcount
         conn.commit()
-    return updated
+
+    return {
+        **updated,
+        "stock_reiniciado_a_cero": True,
+        "platillos_reiniciados": platillos_reiniciados,
+    }
+
+
 @app.post("/admin/stock/tanda")
 def registrar_movimiento_stock(
     payload: MovimientoStockPayload, x_admin_token: Optional[str] = Header(default=None)
@@ -142,22 +243,30 @@ def registrar_movimiento_stock(
                 nuevo_stock = payload.nuevo_stock_exacto
                 delta = nuevo_stock - stock_anterior
             else:
+                if payload.cantidad_agregada == 0:
+                    raise HTTPException(status_code=400, detail="La cantidad debe ser distinta de cero")
                 nuevo_stock = stock_anterior + payload.cantidad_agregada
                 delta = payload.cantidad_agregada
 
             if nuevo_stock < 0:
-                raise HTTPException(status_code=400, detail="Stock resultante negativo")
+                raise HTTPException(status_code=400, detail="El stock resultante no puede ser negativo")
 
             cur.execute(
                 """
                 UPDATE platillos
                 SET stock_disponible = %s, actualizado_en = NOW()
                 WHERE id = %s
-                RETURNING id, nombre, stock_disponible;
+                RETURNING id, nombre, precio_actual, stock_disponible;
                 """,
                 (nuevo_stock, payload.platillo_id),
             )
             plato_actualizado = cur.fetchone()
+
+            nota_final = (payload.nota or "").strip() or (
+                "Ajuste exacto desde Admin"
+                if payload.nuevo_stock_exacto is not None
+                else ("Resta manual de porciones" if delta < 0 else "Registro de tanda desde Admin")
+            )
 
             cur.execute(
                 """
@@ -165,12 +274,381 @@ def registrar_movimiento_stock(
                 VALUES (%s, %s, %s, %s)
                 RETURNING id, creado_en;
                 """,
-                (payload.platillo_id, payload.turno, delta, payload.nota),
+                (payload.platillo_id, payload.turno, delta, nota_final),
             )
             mov = cur.fetchone()
         conn.commit()
 
     return {"platillo": plato_actualizado, "delta_aplicado": delta, "movimiento_id": mov["id"]}
+
+
+@app.post("/admin/ventas/presencial")
+def registrar_venta_presencial(
+    payload: VentaPresencialPayload, x_admin_token: Optional[str] = Header(default=None)
+):
+    verificar_admin(x_admin_token)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            asegurar_tabla_ventas_presenciales(cur)
+            cur.execute("SELECT turno_actual FROM configuracion_operativa WHERE id = 1;")
+            cfg = cur.fetchone()
+            turno_actual = payload.turno or (cfg["turno_actual"] if cfg else "almuerzo")
+
+            cur.execute(
+                """
+                SELECT id, nombre, precio_actual, stock_disponible
+                FROM platillos
+                WHERE id = %s
+                FOR UPDATE;
+                """,
+                (payload.platillo_id,),
+            )
+            plato = cur.fetchone()
+            if not plato:
+                raise HTTPException(status_code=404, detail="Platillo no encontrado")
+
+            if plato["stock_disponible"] < payload.cantidad:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Porciones insuficientes de '{plato['nombre']}' (disponibles: {plato['stock_disponible']})",
+                )
+
+            nuevo_stock = plato["stock_disponible"] - payload.cantidad
+            precio_unit = float(plato["precio_actual"])
+            total_venta = round(precio_unit * payload.cantidad, 2)
+            nota_final = (payload.nota or "").strip() or "Venta presencial en comedor"
+
+            cur.execute(
+                """
+                UPDATE platillos
+                SET stock_disponible = %s, actualizado_en = NOW()
+                WHERE id = %s
+                RETURNING id, nombre, precio_actual, stock_disponible;
+                """,
+                (nuevo_stock, payload.platillo_id),
+            )
+            plato_actualizado = cur.fetchone()
+
+            cur.execute(
+                """
+                INSERT INTO ventas_presenciales (platillo_id, turno, cantidad, precio_unitario, total_venta, nota)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, creado_en;
+                """,
+                (payload.platillo_id, turno_actual, payload.cantidad, precio_unit, total_venta, nota_final),
+            )
+            venta = cur.fetchone()
+
+            cur.execute(
+                """
+                INSERT INTO movimientos_stock (platillo_id, turno, cantidad_agregada, nota)
+                VALUES (%s, %s, %s, %s);
+                """,
+                (payload.platillo_id, turno_actual, -payload.cantidad, f"Venta presencial: {nota_final}"),
+            )
+        conn.commit()
+
+    return {
+        "venta_id": venta["id"],
+        "platillo": plato_actualizado,
+        "cantidad_vendida": payload.cantidad,
+        "total_venta": total_venta,
+        "creado_en": venta["creado_en"],
+    }
+
+
+@app.patch("/admin/platillos/{platillo_id}/precio")
+def actualizar_precio_platillo(
+    platillo_id: int,
+    payload: ActualizarPrecioPayload,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE platillos
+                SET precio_actual = %s, actualizado_en = NOW()
+                WHERE id = %s
+                RETURNING id, nombre, precio_actual, stock_disponible;
+                """,
+                (round(payload.precio_actual, 2), platillo_id),
+            )
+            plato = cur.fetchone()
+            if not plato:
+                raise HTTPException(status_code=404, detail="Platillo no encontrado")
+        conn.commit()
+    return {"platillo": plato}
+
+
+@app.get("/admin/pedidos")
+def listar_pedidos_admin(
+    fecha: Optional[str] = Query(default=None),
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    inicio, fin, _ = resolver_rango_periodo("fecha" if fecha else "hoy", fecha)
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    p.id, p.turno_pedido, p.tipo_entrega, p.rango_estimado_texto,
+                    p.direccion_entrega, p.subtotal, p.costo_delivery, p.total_pagar,
+                    p.estado_actual, p.solicitud_cliente, p.motivo_solicitud_cliente,
+                    p.requiere_revision_admin, p.creado_en,
+                    c.nombre_completo, c.telefono
+                FROM pedidos p
+                JOIN clientes c ON c.id = p.cliente_id
+                WHERE p.creado_en >= %s AND p.creado_en < %s
+                ORDER BY p.creado_en DESC, p.id DESC
+                LIMIT 100;
+                """,
+                (inicio, fin),
+            )
+            pedidos = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT
+                    dp.pedido_id, dp.platillo_id, dp.cantidad,
+                    dp.precio_unitario_snapshot, dp.subtotal_linea,
+                    pl.nombre AS nombre_platillo
+                FROM detalle_pedidos dp
+                JOIN platillos pl ON pl.id = dp.platillo_id
+                ORDER BY dp.id;
+                """
+            )
+            detalles = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT
+                    p.id, p.estado_actual, p.solicitud_cliente, p.motivo_solicitud_cliente,
+                    c.nombre_completo
+                FROM pedidos p
+                JOIN clientes c ON c.id = p.cliente_id
+                WHERE p.estado_actual = 'pendiente'
+                   OR p.requiere_revision_admin = TRUE
+                   OR p.solicitud_cliente <> 'ninguna'
+                ORDER BY p.creado_en DESC, p.id DESC
+                LIMIT 50;
+                """
+            )
+            notif_rows = cur.fetchall()
+
+    detalles_por_pedido: dict[int, list[dict]] = {}
+    for d in detalles:
+        detalles_por_pedido.setdefault(d["pedido_id"], []).append(
+            {
+                "platillo_id": d["platillo_id"],
+                "nombre_platillo": d["nombre_platillo"],
+                "cantidad": d["cantidad"],
+                "precio_unitario": float(d["precio_unitario_snapshot"]),
+                "subtotal_linea": float(d["subtotal_linea"]),
+            }
+        )
+
+    notificaciones = [
+        {
+            "pedido_id": n["id"],
+            "cliente": n["nombre_completo"],
+            "estado_actual": n["estado_actual"],
+            "solicitud_cliente": n["solicitud_cliente"],
+            "motivo": n["motivo_solicitud_cliente"],
+        }
+        for n in notif_rows
+    ]
+
+    resultado = [
+        {
+            **p,
+            "subtotal": float(p["subtotal"]),
+            "costo_delivery": float(p["costo_delivery"]),
+            "total_pagar": float(p["total_pagar"]),
+            "items": detalles_por_pedido.get(p["id"], []),
+        }
+        for p in pedidos
+    ]
+
+    return {
+        "fecha_filtro": inicio.strftime("%Y-%m-%d"),
+        "pedidos": resultado,
+        "notificaciones": notificaciones,
+    }
+
+
+@app.patch("/admin/pedidos/{pedido_id}/estado")
+def actualizar_estado_pedido(
+    pedido_id: int,
+    payload: ActualizarEstadoPedidoPayload,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, estado_actual FROM pedidos WHERE id = %s FOR UPDATE;",
+                (pedido_id,),
+            )
+            pedido = cur.fetchone()
+            if not pedido:
+                raise HTTPException(status_code=404, detail="Pedido no encontrado")
+
+            estado_anterior = pedido["estado_actual"]
+            if estado_anterior == payload.estado_actual:
+                return {"pedido_id": pedido_id, "estado_actual": estado_anterior}
+
+            if payload.estado_actual == "cancelado" and estado_anterior != "cancelado":
+                cur.execute(
+                    "SELECT platillo_id, cantidad FROM detalle_pedidos WHERE pedido_id = %s;",
+                    (pedido_id,),
+                )
+                for det in cur.fetchall():
+                    cur.execute(
+                        """
+                        UPDATE platillos
+                        SET stock_disponible = stock_disponible + %s, actualizado_en = NOW()
+                        WHERE id = %s;
+                        """,
+                        (det["cantidad"], det["platillo_id"]),
+                    )
+
+            cur.execute(
+                """
+                UPDATE pedidos
+                SET estado_actual = %s,
+                    solicitud_cliente = 'ninguna',
+                    requiere_revision_admin = FALSE,
+                    actualizado_en = NOW()
+                WHERE id = %s
+                RETURNING id, estado_actual, total_pagar;
+                """,
+                (payload.estado_actual, pedido_id),
+            )
+            actualizado = cur.fetchone()
+
+            cur.execute(
+                """
+                INSERT INTO eventos_pedido (pedido_id, actor, accion, detalle)
+                VALUES (%s, 'admin', %s, %s);
+                """,
+                (
+                    pedido_id,
+                    f"marcar_{payload.estado_actual}",
+                    f"Estado cambiado de '{estado_anterior}' a '{payload.estado_actual}'",
+                ),
+            )
+        conn.commit()
+
+    return {
+        "pedido_id": actualizado["id"],
+        "estado_actual": actualizado["estado_actual"],
+        "total_pagar": float(actualizado["total_pagar"]),
+    }
+
+
+@app.get("/admin/reportes/ventas")
+def reporte_ventas_admin(
+    periodo: Literal["hoy", "ayer", "fecha", "semana", "semana_pasada", "mes"] = Query(default="hoy"),
+    fecha: Optional[str] = Query(default=None),
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    inicio, fin, etiqueta = resolver_rango_periodo(periodo, fecha)
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            asegurar_tabla_ventas_presenciales(cur)
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*) FILTER (WHERE estado_actual <> 'cancelado') AS pedidos_validos,
+                    COUNT(*) FILTER (WHERE estado_actual = 'finalizado') AS pedidos_finalizados,
+                    COUNT(*) FILTER (WHERE estado_actual = 'pendiente') AS pedidos_pendientes,
+                    COUNT(*) FILTER (WHERE estado_actual = 'cancelado') AS pedidos_cancelados,
+                    COALESCE(SUM(total_pagar) FILTER (WHERE estado_actual <> 'cancelado'), 0) AS ventas_pedidos
+                FROM pedidos
+                WHERE creado_en >= %s AND creado_en < %s;
+                """,
+                (inicio, fin),
+            )
+            resumen_pedidos = cur.fetchone()
+
+            cur.execute(
+                """
+                SELECT
+                    COALESCE(SUM(total_venta), 0) AS ventas_presenciales
+                FROM ventas_presenciales
+                WHERE creado_en >= %s AND creado_en < %s;
+                """,
+                (inicio, fin),
+            )
+            resumen_presencial = cur.fetchone()
+
+            cur.execute(
+                """
+                WITH ventas_ped AS (
+                    SELECT
+                        dp.platillo_id,
+                        SUM(dp.cantidad) AS uds,
+                        SUM(dp.subtotal_linea) AS monto
+                    FROM detalle_pedidos dp
+                    JOIN pedidos p ON p.id = dp.pedido_id
+                    WHERE p.estado_actual <> 'cancelado'
+                      AND p.creado_en >= %s AND p.creado_en < %s
+                    GROUP BY dp.platillo_id
+                ),
+                ventas_pres AS (
+                    SELECT
+                        platillo_id,
+                        SUM(cantidad) AS uds,
+                        SUM(total_venta) AS monto
+                    FROM ventas_presenciales
+                    WHERE creado_en >= %s AND creado_en < %s
+                    GROUP BY platillo_id
+                )
+                SELECT
+                    pl.id AS platillo_id,
+                    pl.nombre,
+                    COALESCE(vp.uds, 0) + COALESCE(vpr.uds, 0) AS unidades_vendidas,
+                    COALESCE(vp.monto, 0) + COALESCE(vpr.monto, 0) AS total_vendido
+                FROM platillos pl
+                LEFT JOIN ventas_ped vp ON vp.platillo_id = pl.id
+                LEFT JOIN ventas_pres vpr ON vpr.platillo_id = pl.id
+                ORDER BY pl.id;
+                """,
+                (inicio, fin, inicio, fin),
+            )
+            por_platillo = cur.fetchall()
+
+    ventas_periodo = round(
+        float(resumen_pedidos["ventas_pedidos"] or 0) + float(resumen_presencial["ventas_presenciales"] or 0),
+        2,
+    )
+
+    return {
+        "periodo": periodo,
+        "etiqueta_periodo": etiqueta,
+        "fecha_inicio": inicio.strftime("%Y-%m-%d"),
+        "pedidos_validos": int(resumen_pedidos["pedidos_validos"] or 0),
+        "pedidos_finalizados": int(resumen_pedidos["pedidos_finalizados"] or 0),
+        "pedidos_pendientes": int(resumen_pedidos["pedidos_pendientes"] or 0),
+        "pedidos_cancelados": int(resumen_pedidos["pedidos_cancelados"] or 0),
+        "ventas_periodo": ventas_periodo,
+        "ventas_presenciales": float(resumen_presencial["ventas_presenciales"] or 0),
+        "por_platillo": [
+            {
+                "platillo_id": row["platillo_id"],
+                "nombre": row["nombre"],
+                "unidades_vendidas": int(row["unidades_vendidas"] or 0),
+                "total_vendido": float(row["total_vendido"] or 0),
+            }
+            for row in por_platillo
+        ],
+    }
 
 
 @app.post("/pedidos")
@@ -183,7 +661,7 @@ def crear_pedido(payload: CrearPedidoPayload):
             cur.execute("SELECT * FROM configuracion_operativa WHERE id = 1;")
             config = cur.fetchone()
             if not config:
-                raise HTTPException(status_code=500, detail="Configuracion no inicializada")
+                raise HTTPException(status_code=500, detail="Configuración no inicializada")
 
             turno_actual = config["turno_actual"]
             zona_gps_valida = True
@@ -193,7 +671,7 @@ def crear_pedido(payload: CrearPedidoPayload):
                 if not config["delivery_habilitado"]:
                     raise HTTPException(status_code=400, detail="Delivery deshabilitado")
                 if payload.latitud_entrega is None or payload.longitud_entrega is None:
-                    raise HTTPException(status_code=400, detail="Falta ubicacion GPS")
+                    raise HTTPException(status_code=400, detail="Falta ubicación GPS")
                 distancia = calcular_distancia_metros(
                     float(config["latitud_centro"]),
                     float(config["longitud_centro"]),
@@ -275,9 +753,13 @@ def crear_pedido(payload: CrearPedidoPayload):
                     RETURNING id;
                     """,
                     (
-                        payload.identificador_dispositivo, payload.nombre_completo,
-                        payload.telefono, payload.direccion_texto, payload.latitud_entrega,
-                        payload.longitud_entrega, payload.consentimiento_datos,
+                        payload.identificador_dispositivo,
+                        payload.nombre_completo,
+                        payload.telefono,
+                        payload.direccion_texto,
+                        payload.latitud_entrega,
+                        payload.longitud_entrega,
+                        payload.consentimiento_datos,
                     ),
                 )
             else:
@@ -291,8 +773,12 @@ def crear_pedido(payload: CrearPedidoPayload):
                     RETURNING id;
                     """,
                     (
-                        payload.nombre_completo, payload.telefono, payload.direccion_texto,
-                        payload.latitud_entrega, payload.longitud_entrega, payload.consentimiento_datos,
+                        payload.nombre_completo,
+                        payload.telefono,
+                        payload.direccion_texto,
+                        payload.latitud_entrega,
+                        payload.longitud_entrega,
+                        payload.consentimiento_datos,
                     ),
                 )
             cliente_id = cur.fetchone()["id"]
@@ -314,9 +800,18 @@ def crear_pedido(payload: CrearPedidoPayload):
                 RETURNING id, estado_actual, creado_en;
                 """,
                 (
-                    cliente_id, turno_actual, payload.tipo_entrega, payload.hora_deseada,
-                    payload.rango_estimado_texto, direccion_final, payload.latitud_entrega,
-                    payload.longitud_entrega, zona_gps_valida, subtotal, costo_delivery, total_pagar,
+                    cliente_id,
+                    turno_actual,
+                    payload.tipo_entrega,
+                    payload.hora_deseada,
+                    payload.rango_estimado_texto,
+                    direccion_final,
+                    payload.latitud_entrega,
+                    payload.longitud_entrega,
+                    zona_gps_valida,
+                    subtotal,
+                    costo_delivery,
+                    total_pagar,
                 ),
             )
             pedido = cur.fetchone()
@@ -331,16 +826,20 @@ def crear_pedido(payload: CrearPedidoPayload):
                     VALUES (%s, %s, %s, %s, %s, %s, %s);
                     """,
                     (
-                        pedido["id"], det["platillo_id"], det["cantidad"],
-                        det["precio_unitario_snapshot"], det["guarnicion_snapshot"],
-                        det["subtotal_linea"], det["notas_cliente"],
+                        pedido["id"],
+                        det["platillo_id"],
+                        det["cantidad"],
+                        det["precio_unitario_snapshot"],
+                        det["guarnicion_snapshot"],
+                        det["subtotal_linea"],
+                        det["notas_cliente"],
                     ),
                 )
 
             cur.execute(
                 """
                 INSERT INTO eventos_pedido (pedido_id, actor, accion, detalle)
-                VALUES (%s, 'cliente', 'crear_pedido', 'Pedido registrado pendiente de revision admin');
+                VALUES (%s, 'cliente', 'crear_pedido', 'Pedido registrado pendiente de revisión admin');
                 """,
                 (pedido["id"],),
             )
@@ -354,4 +853,85 @@ def crear_pedido(payload: CrearPedidoPayload):
         "costo_delivery": costo_delivery,
         "total_pagar": total_pagar,
         "creado_en": pedido["creado_en"],
+    }
+
+
+@app.get("/pedidos/{pedido_id}")
+def consultar_pedido_cliente(pedido_id: int):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, estado_actual, solicitud_cliente, motivo_solicitud_cliente, total_pagar, turno_pedido
+                FROM pedidos
+                WHERE id = %s;
+                """,
+                (pedido_id,),
+            )
+            pedido = cur.fetchone()
+            if not pedido:
+                raise HTTPException(status_code=404, detail="Pedido no encontrado")
+
+    return {
+        "pedido_id": pedido["id"],
+        "estado_actual": pedido["estado_actual"],
+        "solicitud_cliente": pedido["solicitud_cliente"],
+        "motivo_solicitud_cliente": pedido["motivo_solicitud_cliente"],
+        "total_pagar": float(pedido["total_pagar"]),
+        "turno_pedido": pedido["turno_pedido"],
+    }
+
+
+@app.post("/pedidos/{pedido_id}/solicitud")
+def registrar_solicitud_cliente(pedido_id: int, payload: SolicitudClientePedidoPayload):
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, estado_actual FROM pedidos WHERE id = %s FOR UPDATE;",
+                (pedido_id,),
+            )
+            pedido = cur.fetchone()
+            if not pedido:
+                raise HTTPException(status_code=404, detail="Pedido no encontrado")
+
+            if pedido["estado_actual"] in ("finalizado", "cancelado"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"El pedido ya se encuentra en estado '{pedido['estado_actual']}'",
+                )
+
+            motivo_limpio = (payload.motivo or "").strip() or (
+                "Cliente indica que ya recibió su pedido"
+                if payload.solicitud == "solicitud_finalizar"
+                else "Cliente solicita cancelar el pedido"
+            )
+
+            cur.execute(
+                """
+                UPDATE pedidos
+                SET solicitud_cliente = %s,
+                    motivo_solicitud_cliente = %s,
+                    requiere_revision_admin = TRUE,
+                    actualizado_en = NOW()
+                WHERE id = %s
+                RETURNING id, estado_actual, solicitud_cliente, motivo_solicitud_cliente;
+                """,
+                (payload.solicitud, motivo_limpio, pedido_id),
+            )
+            actualizado = cur.fetchone()
+
+            cur.execute(
+                """
+                INSERT INTO eventos_pedido (pedido_id, actor, accion, detalle)
+                VALUES (%s, 'cliente', %s, %s);
+                """,
+                (pedido_id, payload.solicitud, motivo_limpio),
+            )
+        conn.commit()
+
+    return {
+        "pedido_id": actualizado["id"],
+        "estado_actual": actualizado["estado_actual"],
+        "solicitud_cliente": actualizado["solicitud_cliente"],
+        "motivo_solicitud_cliente": actualizado["motivo_solicitud_cliente"],
     }

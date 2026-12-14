@@ -329,3 +329,12 @@ img {
     grid-template-columns: 1fr;
   }
 }
+
+.plato-img {
+  width: 100%;
+  height: 175px;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 0.65rem;
+  display: block;
+}
