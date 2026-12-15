@@ -1,6 +1,108 @@
 const API_BASE = `${window.location.protocol}//${window.location.hostname}:8002`;
+const STORAGE_DEVICE_ID_KEY = "asados_device_id_v1";
+const STORAGE_ACTIVE_ORDER_KEY = "asados_active_order_id_v1";
+
+let dispositivoMemoria = "";
+let pedidoActivoMemoria = null;
+
+function obtenerIdDispositivo() {
+  if (dispositivoMemoria && dispositivoMemoria.length >= 6) {
+    return dispositivoMemoria;
+  }
+  let id = "";
+  try {
+    id = localStorage.getItem(STORAGE_DEVICE_ID_KEY) || "";
+  } catch {
+    id = "";
+  }
+  if (!id || id.length < 6) {
+    const rand =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `disp-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    id = rand;
+    try {
+      localStorage.setItem(STORAGE_DEVICE_ID_KEY, id);
+    } catch {
+      // Continuar con identificador en memoria si el almacenamiento está restringido
+    }
+  }
+  dispositivoMemoria = id;
+  return id;
+}
+
+function guardarPedidoActivoDispositivo(pedidoId) {
+  if (pedidoId != null) {
+    pedidoActivoMemoria = Number(pedidoId);
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_ORDER_KEY, String(pedidoId));
+    } catch {
+      // Ignorar error de almacenamiento
+    }
+  }
+}
+
+function obtenerPedidoActivoDispositivo() {
+  if (pedidoActivoMemoria && pedidoActivoMemoria > 0) {
+    return pedidoActivoMemoria;
+  }
+  let raw = "";
+  try {
+    raw = localStorage.getItem(STORAGE_ACTIVE_ORDER_KEY) || "";
+  } catch {
+    raw = "";
+  }
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function parsearPrecioEstricto(valorInput) {
+  const texto = String(valorInput ?? "").trim().replace(",", ".");
+  if (!texto) return { valido: false, monto: 0 };
+  if (!/^\d+(\.\d{1,2})?$/.test(texto)) {
+    return { valido: false, monto: 0 };
+  }
+  const monto = Number(texto);
+  if (!Number.isFinite(monto) || monto <= 0) {
+    return { valido: false, monto: 0 };
+  }
+  return { valido: true, monto: Number(monto.toFixed(2)) };
+}
+
+function parsearMontoNoNegativo(valorInput) {
+  const texto = String(valorInput ?? "").trim().replace(",", ".");
+  if (!texto) return { valido: false, monto: 0 };
+  if (!/^\d+(\.\d{1,2})?$/.test(texto)) {
+    return { valido: false, monto: 0 };
+  }
+  const monto = Number(texto);
+  if (!Number.isFinite(monto) || monto < 0) {
+    return { valido: false, monto: 0 };
+  }
+  return { valido: true, monto: Number(monto.toFixed(2)) };
+}
+
+function parsearCoordenada(valorInput, min, max) {
+  const texto = String(valorInput ?? "").trim().replace(",", ".");
+  if (!texto) return { valido: false, valor: 0 };
+  const num = Number(texto);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    return { valido: false, valor: 0 };
+  }
+  return { valido: true, valor: Number(num.toFixed(6)) };
+}
+
+function tienePrecioValido(plato) {
+  if (!plato) return false;
+  if (typeof plato.precio_valido === "boolean") {
+    return plato.precio_valido;
+  }
+  const num = Number(plato.precio_actual);
+  return Number.isFinite(num) && num > 0;
+}
 
 const state = {
+  deviceId: obtenerIdDispositivo(),
   menu: null,
   carrito: [],
   ultimoPedido: null,
@@ -38,27 +140,44 @@ const el = {
   adminPanel: document.getElementById("admin-panel"),
   btnRefrescarAdmin: document.getElementById("btn-refrescar-admin"),
   btnCerrarAdmin: document.getElementById("btn-cerrar-admin"),
+  estadoRefrescoAdmin: document.getElementById("estado-refresco-admin"),
   adminNotificaciones: document.getElementById("admin-notificaciones"),
   nuevoTurno: document.getElementById("nuevo_turno"),
   btnGuardarTurno: document.getElementById("btn-guardar-turno"),
+  estadoTurno: document.getElementById("estado-turno"),
   stockPlatilloId: document.getElementById("stock_platillo_id"),
   stockMovimiento: document.getElementById("stock_turno"),
   stockModo: document.getElementById("stock_modo"),
   stockCantidad: document.getElementById("stock_cantidad"),
   stockNota: document.getElementById("stock_nota"),
   btnGuardarStock: document.getElementById("btn-registrar-tanda"),
+  estadoStock: document.getElementById("estado-stock"),
   ventaPresencialPlatillo: document.getElementById("venta_presencial_platillo"),
   ventaPresencialCantidad: document.getElementById("venta_presencial_cantidad"),
   ventaPresencialNota: document.getElementById("venta_presencial_nota"),
   btnRegistrarVentaPresencial: document.getElementById("btn-registrar-venta-presencial"),
+  estadoVentaPresencial: document.getElementById("estado-venta-presencial"),
   precioPlatilloId: document.getElementById("precio_platillo_id"),
   nuevoPrecioPlatillo: document.getElementById("nuevo_precio_platillo"),
   btnGuardarPrecio: document.getElementById("btn-guardar-precio"),
-  estadoAdmin: document.getElementById("estado-admin"),
+  estadoPrecio: document.getElementById("estado-precio"),
+
+  cfgDeliveryHabilitado: document.getElementById("cfg_delivery_habilitado"),
+  cfgPrecioDelivery: document.getElementById("cfg_precio_delivery"),
+  cfgRadioMetros: document.getElementById("cfg_radio_metros"),
+  cfgLatitudCentro: document.getElementById("cfg_latitud_centro"),
+  cfgLongitudCentro: document.getElementById("cfg_longitud_centro"),
+  cfgWhatsappContacto: document.getElementById("cfg_whatsapp_contacto"),
+  btnGpsCentroAdmin: document.getElementById("btn-gps-centro-admin"),
+  btnGuardarConfigDelivery: document.getElementById("btn-guardar-config-delivery"),
+  estadoDeliveryAdmin: document.getElementById("estado-delivery-admin"),
+
   filtroFechaAdmin: document.getElementById("filtro_fecha_admin"),
   btnConsultarFecha: document.getElementById("btn-consultar-fecha"),
+  estadoReporte: document.getElementById("estado-reporte"),
   reporteVentas: document.getElementById("admin-reporte-ventas"),
   tituloPedidosAdmin: document.getElementById("titulo-pedidos-admin"),
+  estadoPedidosAdmin: document.getElementById("estado-pedidos-admin"),
   pedidosLista: document.getElementById("admin-pedidos-lista"),
 };
 
@@ -89,9 +208,51 @@ function formatearFechaHora(isoStr) {
   });
 }
 
-function mostrarToastTemporal(mensaje, duracionMs = 3000) {
+function traducirCampo(campo) {
+  const mapa = {
+    identificador_dispositivo: "identificador del dispositivo",
+    nombre_completo: "nombre completo",
+    telefono: "teléfono",
+    direccion_texto: "dirección",
+    consentimiento_datos: "consentimiento de datos",
+    tipo_entrega: "tipo de entrega",
+    precio_actual: "precio",
+    cantidad: "cantidad",
+    platillo_id: "platillo",
+    turno_actual: "turno",
+    estado_actual: "estado",
+    latitud_entrega: "latitud de entrega",
+    longitud_entrega: "longitud de entrega",
+    latitud_centro: "latitud centro",
+    longitud_centro: "longitud centro",
+    radio_metros_permitido: "radio en metros",
+    precio_delivery_actual: "tarifa de envío",
+  };
+  return mapa[campo] || campo;
+}
+
+function traducirMensajeIngles(msg) {
+  const limpio = String(msg ?? "").trim();
+  const lower = limpio.toLowerCase();
+
+  if (lower === "field required") return "campo obligatorio";
+  if (lower.includes("input should be greater than 0")) return "debe ser mayor que 0";
+  if (lower.includes("input should be greater than or equal to 0")) return "no puede ser negativo";
+  if (lower.includes("string should have at least")) return "el texto es demasiado corto";
+  if (lower.includes("string should have at most")) return "el texto es demasiado largo";
+  if (lower.includes("input should be a valid number") || lower.includes("not a valid number")) {
+    return "debe ser un número válido";
+  }
+  if (lower.includes("failed to fetch") || lower.includes("networkerror") || lower.includes("load failed")) {
+    return "No se pudo conectar con el servidor. Verifica la conexión o que el servicio esté activo.";
+  }
+  return limpio;
+}
+
+function mostrarToastTemporal(mensaje, duracionMs = 3400, esError = false) {
   if (!el.toastCarrito) return;
   el.toastCarrito.textContent = String(mensaje ?? "");
+  el.toastCarrito.classList.toggle("error", Boolean(esError));
   el.toastCarrito.style.display = "block";
   if (state.toastTimer) {
     clearTimeout(state.toastTimer);
@@ -103,51 +264,79 @@ function mostrarToastTemporal(mensaje, duracionMs = 3000) {
   }, duracionMs);
 }
 
-function mostrarMensaje(contenedor, mensaje, esError = false) {
-  if (!contenedor) return;
-  contenedor.style.display = "block";
-  contenedor.textContent = String(mensaje ?? "");
-  contenedor.classList.toggle("error", Boolean(esError));
-}
-
-function limpiarTextoError(texto) {
-  const raw = String(texto ?? "").trim();
-  if (!raw) return "No se pudo completar la operación. Intenta de nuevo.";
-  const lower = raw.toLowerCase();
-  if (
-    lower.includes("failed to fetch") ||
-    lower.includes("networkerror") ||
-    lower.includes("fetch resource") ||
-    lower.includes("load failed")
-  ) {
-    return "No se pudo conectar con el servidor. Verifica la red o que el servicio esté activo.";
+function mostrarMensaje(contenedor, mensaje, esError = false, mostrarToast = true) {
+  const texto = traducirMensajeIngles(mensaje);
+  if (contenedor) {
+    contenedor.style.display = "block";
+    contenedor.textContent = texto;
+    contenedor.classList.toggle("error", Boolean(esError));
   }
-  return raw;
+  if (mostrarToast && texto) {
+    mostrarToastTemporal(texto, 3400, esError);
+  }
 }
 
 function formatearErrorApi(data, status) {
-  const fallback = `No se pudo procesar la solicitud (${status}).`;
+  const fallback = `No se pudo completar la operación (código ${status}).`;
   if (!data || data.detail == null) return fallback;
 
   if (typeof data.detail === "string") {
-    return limpiarTextoError(data.detail) || fallback;
+    return traducirMensajeIngles(data.detail) || fallback;
   }
 
   if (Array.isArray(data.detail)) {
     const partes = data.detail.map((item) => {
-      if (typeof item === "string") return limpiarTextoError(item);
-      const campo = Array.isArray(item?.loc) ? item.loc.slice(1).join(".") : "";
-      const msg = limpiarTextoError(item?.msg || JSON.stringify(item));
+      if (typeof item === "string") return traducirMensajeIngles(item);
+      const rawCampo = Array.isArray(item?.loc) ? String(item.loc[item.loc.length - 1] || "") : "";
+      const campo = traducirCampo(rawCampo);
+      const msg = traducirMensajeIngles(item?.msg || "");
       return campo ? `${campo}: ${msg}` : msg;
     });
     return partes.join(" | ") || fallback;
   }
 
   if (typeof data.detail === "object") {
-    return limpiarTextoError(data.detail.msg || data.detail.detail || JSON.stringify(data.detail));
+    return traducirMensajeIngles(data.detail.msg || data.detail.detail || "");
   }
 
-  return limpiarTextoError(data.detail);
+  return traducirMensajeIngles(data.detail) || fallback;
+}
+
+function construirUrlWhatsAppPedido(pedidoInfo) {
+  const lat = pedidoInfo?.latitud_entrega;
+  const lon = pedidoInfo?.longitud_entrega;
+  const tieneGps =
+    typeof lat === "number" &&
+    typeof lon === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon);
+
+  const itemsTexto = (pedidoInfo?.items || [])
+    .map((it) => `- ${it.nombre} x${it.cantidad} (${formatoDinero(it.precio_unitario * it.cantidad)})`)
+    .join("\n");
+
+  const lineas = [
+    `*Pedido #${pedidoInfo?.pedido_id ?? ""} — Asados Guardado*`,
+    `Cliente: ${pedidoInfo?.nombre_completo || "-"}`,
+    `Teléfono: ${pedidoInfo?.telefono || "-"}`,
+    `Entrega: ${pedidoInfo?.tipo_entrega || "-"}`,
+    `Hora: ${pedidoInfo?.rango_estimado_texto || "Lo antes posible"}`,
+    `Dirección: ${pedidoInfo?.direccion_texto || "-"}`,
+    itemsTexto ? `Detalle:\n${itemsTexto}` : "",
+    `Total: ${formatoDinero(pedidoInfo?.total_pagar || 0)}`,
+  ];
+
+  if (tieneGps) {
+    lineas.push(`Ubicación GPS (Google Maps): https://www.google.com/maps?q=${lat},${lon}`);
+  } else if (pedidoInfo?.tipo_entrega === "para_llevar") {
+    lineas.push("Modalidad: Para llevar (sin envío a domicilio)");
+  }
+
+  const textoCodificado = encodeURIComponent(lineas.filter(Boolean).join("\n"));
+  const numeroLimpio = String(state.menu?.whatsapp_contacto || "").replace(/\D/g, "");
+  return numeroLimpio
+    ? `https://wa.me/${numeroLimpio}?text=${textoCodificado}`
+    : `https://wa.me/?text=${textoCodificado}`;
 }
 
 function poblarSelectoresPlatillos(platillos) {
@@ -162,7 +351,7 @@ function poblarSelectoresPlatillos(platillos) {
         (p) =>
           `<option value="${escaparHtml(p.id)}">${escaparHtml(p.nombre)} (disp: ${escaparHtml(
             p.stock_disponible ?? 0
-          )} · ${formatoDinero(p.precio_actual)})</option>`
+          )} · ${tienePrecioValido(p) ? formatoDinero(p.precio_actual) : "Sin precio válido"})</option>`
       )
       .join("");
     if (prevVal && lista.some((p) => String(p.id) === String(prevVal))) {
@@ -173,7 +362,9 @@ function poblarSelectoresPlatillos(platillos) {
   if (el.precioPlatilloId && el.nuevoPrecioPlatillo && lista.length) {
     const seleccionado = lista.find((p) => String(p.id) === String(el.precioPlatilloId.value));
     if (seleccionado && document.activeElement !== el.nuevoPrecioPlatillo) {
-      el.nuevoPrecioPlatillo.value = Number(seleccionado.precio_actual || 0).toFixed(2);
+      el.nuevoPrecioPlatillo.value = tienePrecioValido(seleccionado)
+        ? Number(seleccionado.precio_actual).toFixed(2)
+        : "";
     }
   }
 }
@@ -188,16 +379,22 @@ function renderMenu() {
   const platillos = Array.isArray(state.menu.platillos) ? state.menu.platillos : [];
   poblarSelectoresPlatillos(platillos);
 
-  if (!platillos.length) {
-    el.menuGrid.innerHTML = `<p class="card-meta">No hay platillos disponibles en este momento.</p>`;
+  const disponibles = platillos.filter((p) => {
+    const precioOk = tienePrecioValido(p);
+    const stock = Number(p.stock_disponible || 0);
+    return precioOk && stock > 0;
+  });
+
+  if (!disponibles.length) {
+    el.menuGrid.innerHTML = `<p class="card-meta">No hay platillos disponibles con precio válido en este momento.</p>`;
     return;
   }
 
-  el.menuGrid.innerHTML = platillos
+  el.menuGrid.innerHTML = disponibles
     .map((plato) => {
       const imagenSrc = escaparHtml(plato.imagen_url || "/logo-asados.png");
       const stock = Number(plato.stock_disponible || 0);
-      const stockClase = stock <= 0 ? "stock-agotado" : stock <= 3 ? "stock-bajo" : "stock-ok";
+      const stockClase = stock <= 3 ? "stock-bajo" : "stock-ok";
       const extras = [];
       if (plato.cantidad_tortillas) extras.push(`${escaparHtml(plato.cantidad_tortillas)} tortillas`);
       if (plato.incluye_queso_toreado) extras.push("Queso toreado");
@@ -225,9 +422,8 @@ function renderMenu() {
             type="button"
             class="btn btn-fucsia btn-agregar"
             data-id="${escaparHtml(plato.id)}"
-            ${stock <= 0 ? "disabled" : ""}
           >
-            ${stock <= 0 ? "Agotado" : "Agregar al pedido"}
+            Agregar al pedido
           </button>
         </article>
       `;
@@ -245,7 +441,7 @@ function renderMenu() {
 function agregarAlCarrito(platilloId) {
   const platillos = state.menu?.platillos || [];
   const plato = platillos.find((p) => Number(p.id) === Number(platilloId));
-  if (!plato) return;
+  if (!plato || !tienePrecioValido(plato)) return;
 
   const stockMax = Number(plato.stock_disponible || 0);
   if (stockMax <= 0) return;
@@ -270,7 +466,8 @@ function agregarAlCarrito(platilloId) {
   renderCarrito();
   mostrarToastTemporal(
     `Agregado: "${plato.nombre}" (${cantidadEnPedido} en el pedido). Puedes ajustar cantidad en "Tu pedido".`,
-    3000
+    3000,
+    false
   );
   if (el.carritoLista) {
     el.carritoLista.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -368,6 +565,7 @@ function renderSeguimientoPedido() {
     ped.solicitud_cliente && ped.solicitud_cliente !== "ninguna"
       ? `<div>Solicitud enviada a administración: <strong>${escaparHtml(ped.solicitud_cliente)}</strong></div>`
       : "";
+  const urlWa = construirUrlWhatsAppPedido(ped);
 
   el.seguimientoPedido.style.display = "block";
   el.seguimientoPedido.innerHTML = `
@@ -378,18 +576,24 @@ function renderSeguimientoPedido() {
       )}</strong></div>
       ${textoSolicitud}
     </div>
-    ${
-      !yaCerrado
-        ? `<div style="display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
-             <button id="btn-cliente-finalizar" type="button" class="btn btn-celeste">Ya recibí mi pedido (solicitar finalizar)</button>
-             <button id="btn-cliente-cancelar" type="button" class="btn btn-morado">Solicitar cancelar pedido</button>
-           </div>`
-        : ""
-    }
+    <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
+      <a href="${escaparHtml(urlWa)}" target="_blank" rel="noopener noreferrer" class="btn btn-fucsia">Enviar resumen y GPS por WhatsApp</a>
+      <button id="btn-refrescar-pedido-cliente" type="button" class="btn btn-morado">Actualizar estado</button>
+      ${
+        !yaCerrado
+          ? `<button id="btn-cliente-finalizar" type="button" class="btn btn-celeste">Ya recibí mi pedido (solicitar finalizar)</button>
+             <button id="btn-cliente-cancelar" type="button" class="btn btn-morado">Solicitar cancelar pedido</button>`
+          : ""
+      }
+    </div>
   `;
 
+  const btnRef = document.getElementById("btn-refrescar-pedido-cliente");
   const btnFin = document.getElementById("btn-cliente-finalizar");
   const btnCan = document.getElementById("btn-cliente-cancelar");
+  if (btnRef) {
+    btnRef.addEventListener("click", () => consultarPedidoDeEsteDispositivo(ped.pedido_id));
+  }
   if (btnFin) {
     btnFin.addEventListener("click", () => enviarSolicitudCliente(ped.pedido_id, "solicitud_finalizar"));
   }
@@ -398,12 +602,59 @@ function renderSeguimientoPedido() {
   }
 }
 
+async function consultarPedidoDeEsteDispositivo(pedidoId) {
+  if (!pedidoId) return;
+  const devId = obtenerIdDispositivo();
+  try {
+    const params = new URLSearchParams({ identificador_dispositivo: devId });
+    const res = await fetch(`${API_BASE}/pedidos/${pedidoId}?${params.toString()}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      if (res.status === 404) {
+        pedidoActivoMemoria = null;
+        try {
+          localStorage.removeItem(STORAGE_ACTIVE_ORDER_KEY);
+        } catch {
+          // Ignorar
+        }
+        state.ultimoPedido = null;
+        renderSeguimientoPedido();
+      }
+      return;
+    }
+    const data = await res.json();
+    state.ultimoPedido = {
+      ...(state.ultimoPedido || {}),
+      pedido_id: data.pedido_id,
+      estado_actual: data.estado_actual,
+      solicitud_cliente: data.solicitud_cliente,
+      total_pagar: data.total_pagar,
+      tipo_entrega: data.tipo_entrega,
+      direccion_texto: data.direccion_entrega,
+      rango_estimado_texto: data.rango_estimado_texto,
+      latitud_entrega: data.latitud_entrega,
+      longitud_entrega: data.longitud_entrega,
+      nombre_completo: data.nombre_completo,
+      telefono: data.telefono,
+    };
+    guardarPedidoActivoDispositivo(data.pedido_id);
+    renderSeguimientoPedido();
+  } catch {
+    // Sin bloquear la carga inicial si la red no está disponible
+  }
+}
+
 async function enviarSolicitudCliente(pedidoId, tipoSolicitud) {
+  const devId = obtenerIdDispositivo();
   try {
     const res = await fetch(`${API_BASE}/pedidos/${pedidoId}/solicitud`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ solicitud: tipoSolicitud }),
+      body: JSON.stringify({
+        identificador_dispositivo: devId,
+        solicitud: tipoSolicitud,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -419,10 +670,11 @@ async function enviarSolicitudCliente(pedidoId, tipoSolicitud) {
     mostrarMensaje(
       el.estadoPedido,
       `Aviso enviado a la administradora para el pedido #${pedidoId} (${data.solicitud_cliente}).`,
-      false
+      false,
+      true
     );
   } catch (err) {
-    mostrarMensaje(el.estadoPedido, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoPedido, traducirMensajeIngles(err.message), true, true);
   }
 }
 
@@ -444,7 +696,9 @@ async function cargarMenu() {
     renderCarrito();
   } catch (err) {
     if (el.menuGrid) {
-      el.menuGrid.innerHTML = `<p class="card-meta">No se pudo cargar el menú: ${escaparHtml(limpiarTextoError(err.message))}</p>`;
+      el.menuGrid.innerHTML = `<p class="card-meta">No se pudo cargar el menú: ${escaparHtml(
+        traducirMensajeIngles(err.message)
+      )}</p>`;
     }
   }
 }
@@ -452,13 +706,13 @@ async function cargarMenu() {
 function solicitarUbicacion() {
   if (!navigator.geolocation) {
     if (el.gpsEstado) {
-      el.gpsEstado.textContent = "No se pudo obtener la ubicación. Escribe tu dirección en la zona de cobertura.";
+      el.gpsEstado.textContent = "Este navegador no soporta ubicación GPS.";
     }
     return;
   }
 
   if (el.gpsEstado) {
-    el.gpsEstado.textContent = "Obteniendo ubicación...";
+    el.gpsEstado.textContent = "Obteniendo ubicación GPS...";
   }
 
   navigator.geolocation.getCurrentPosition(
@@ -466,14 +720,14 @@ function solicitarUbicacion() {
       if (el.latitud) el.latitud.value = pos.coords.latitude.toFixed(6);
       if (el.longitud) el.longitud.value = pos.coords.longitude.toFixed(6);
       if (el.gpsEstado) {
-        el.gpsEstado.textContent = `Ubicación lista (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}).`;
+        el.gpsEstado.textContent = `Ubicación GPS lista (${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}).`;
       }
     },
     () => {
       if (el.latitud) el.latitud.value = "";
       if (el.longitud) el.longitud.value = "";
       if (el.gpsEstado) {
-        el.gpsEstado.textContent = "No se pudo obtener la ubicación. Escribe tu dirección en la zona de cobertura.";
+        el.gpsEstado.textContent = "No se pudo obtener el GPS. Activa la ubicación y vuelve a intentar.";
       }
     },
     { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
@@ -485,15 +739,29 @@ async function manejarEnvioPedido(event) {
   if (!el.pedidoForm) return;
 
   if (!state.carrito.length) {
-    mostrarMensaje(el.estadoPedido, "Agrega al menos un platillo antes de confirmar el pedido.", true);
+    mostrarMensaje(el.estadoPedido, "Agrega al menos un platillo antes de confirmar el pedido.", true, true);
     return;
   }
 
+  const devId = obtenerIdDispositivo();
+  state.deviceId = devId;
+
   const formData = new FormData(el.pedidoForm);
+  const tipoEntrega = String(formData.get("tipo_entrega") || "domicilio");
   const latRaw = el.latitud && el.latitud.value ? Number(el.latitud.value) : NaN;
   const lonRaw = el.longitud && el.longitud.value ? Number(el.longitud.value) : NaN;
   const latVal = Number.isFinite(latRaw) && latRaw >= -90 && latRaw <= 90 ? latRaw : null;
   const lonVal = Number.isFinite(lonRaw) && lonRaw >= -180 && lonRaw <= 180 ? lonRaw : null;
+
+  if (tipoEntrega === "domicilio" && (latVal === null || lonVal === null)) {
+    mostrarMensaje(
+      el.estadoPedido,
+      "Para pedidos a domicilio es obligatoria la ubicación GPS dentro de la zona de cobertura.",
+      true,
+      true
+    );
+    return;
+  }
 
   const horaIngresada = String(formData.get("rango_estimado_texto") || "").trim();
   const esLoAntesPosible =
@@ -507,17 +775,28 @@ async function manejarEnvioPedido(event) {
     ? "Lo antes posible"
     : `Hora solicitada: ${horaIngresada}`;
 
+  const nombreCliente = String(formData.get("nombre_completo") || "").trim();
+  const telefonoCliente = String(formData.get("telefono") || "").trim();
+  const direccionCliente = String(formData.get("direccion_texto") || "").trim();
+  const itemsSnapshot = state.carrito.map((item) => ({
+    platillo_id: item.platillo_id,
+    nombre: item.nombre,
+    precio_unitario: item.precio_unitario,
+    cantidad: item.cantidad,
+  }));
+
   const payload = {
-    nombre_completo: String(formData.get("nombre_completo") || "").trim(),
-    telefono: String(formData.get("telefono") || "").trim(),
-    tipo_entrega: String(formData.get("tipo_entrega") || "domicilio"),
-    direccion_texto: String(formData.get("direccion_texto") || "").trim(),
+    identificador_dispositivo: devId,
+    nombre_completo: nombreCliente,
+    telefono: telefonoCliente,
+    tipo_entrega: tipoEntrega,
+    direccion_texto: direccionCliente,
     rango_estimado_texto: detalleHoraPromesa,
     hora_deseada: horaExactaMatch,
     latitud_entrega: latVal,
     longitud_entrega: lonVal,
     consentimiento_datos: Boolean(formData.get("consentimiento_datos")),
-    items: state.carrito.map((item) => ({
+    items: itemsSnapshot.map((item) => ({
       platillo_id: item.platillo_id,
       cantidad: item.cantidad,
     })),
@@ -541,13 +820,24 @@ async function manejarEnvioPedido(event) {
     el.pedidoForm.reset();
     if (el.latitud) el.latitud.value = "";
     if (el.longitud) el.longitud.value = "";
-    if (el.gpsEstado) el.gpsEstado.textContent = "Necesaria para validar cobertura de envío a domicilio.";
+    if (el.gpsEstado) {
+      el.gpsEstado.textContent = "Obligatoria para pedidos a domicilio dentro de la zona de cobertura.";
+    }
 
+    guardarPedidoActivoDispositivo(data.pedido_id);
     state.ultimoPedido = {
       pedido_id: data.pedido_id,
       estado_actual: data.estado_actual || "pendiente",
       solicitud_cliente: "ninguna",
       total_pagar: data.total_pagar,
+      tipo_entrega: tipoEntrega,
+      direccion_texto: direccionCliente,
+      rango_estimado_texto: detalleHoraPromesa,
+      latitud_entrega: latVal,
+      longitud_entrega: lonVal,
+      nombre_completo: nombreCliente,
+      telefono: telefonoCliente,
+      items: itemsSnapshot,
     };
     renderSeguimientoPedido();
 
@@ -560,11 +850,12 @@ async function manejarEnvioPedido(event) {
       `Pedido realizado exitosamente (#${data.pedido_id}). Estado: ${state.ultimoPedido.estado_actual}. Total confirmado: ${formatoDinero(
         data.total_pagar
       )}. ${textoHora}`,
-      false
+      false,
+      true
     );
     await cargarMenu();
   } catch (err) {
-    mostrarMensaje(el.estadoPedido, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoPedido, traducirMensajeIngles(err.message), true, true);
   } finally {
     if (el.btnEnviarPedido) el.btnEnviarPedido.disabled = false;
   }
@@ -581,7 +872,7 @@ function mostrarLoginAdmin(mensajeError = "") {
   if (el.adminLoginBox) el.adminLoginBox.style.display = "block";
   if (el.adminPanel) el.adminPanel.style.display = "none";
   if (mensajeError) {
-    mostrarMensaje(el.estadoLogin, mensajeError, true);
+    mostrarMensaje(el.estadoLogin, mensajeError, true, true);
   } else if (el.estadoLogin) {
     el.estadoLogin.style.display = "none";
   }
@@ -600,7 +891,7 @@ async function validarTokenYEntrar(token) {
   if (el.vistaCliente) el.vistaCliente.style.display = "none";
   if (el.adminLoginBox) el.adminLoginBox.style.display = "none";
   if (el.adminPanel) el.adminPanel.style.display = "block";
-  await cargarDatosAdmin();
+  await cargarDatosAdmin(false);
 }
 
 async function abrirFlujoAdmin() {
@@ -621,7 +912,7 @@ async function manejarLoginAdmin(event) {
   const usuario = String(el.adminUsuario?.value || "").trim();
   const token = String(el.adminTokenInput?.value || "").trim();
   if (!usuario || !token) {
-    mostrarMensaje(el.estadoLogin, "Ingresa usuario y contraseña/token de administrador.", true);
+    mostrarMensaje(el.estadoLogin, "Ingresa usuario y contraseña/token de administrador.", true, true);
     return;
   }
   try {
@@ -629,7 +920,7 @@ async function manejarLoginAdmin(event) {
   } catch (err) {
     state.adminToken = "";
     sessionStorage.removeItem("asados_admin_token");
-    mostrarLoginAdmin(limpiarTextoError(err.message));
+    mostrarLoginAdmin(traducirMensajeIngles(err.message));
   }
 }
 
@@ -692,7 +983,7 @@ function renderPedidosAdmin(data) {
             }`
         )
         .join(" | ");
-      mostrarMensaje(el.adminNotificaciones, `Notificaciones (${notificaciones.length}): ${resumen}`, false);
+      mostrarMensaje(el.adminNotificaciones, `Notificaciones (${notificaciones.length}): ${resumen}`, false, false);
     } else {
       el.adminNotificaciones.style.display = "none";
     }
@@ -722,6 +1013,12 @@ function renderPedidosAdmin(data) {
               p.solicitud_cliente
             )} — ${escaparHtml(p.motivo_solicitud_cliente || "")}</div>`
           : "";
+      const linkMaps =
+        p.latitud_entrega != null && p.longitud_entrega != null
+          ? `<div style="margin-top: 0.25rem;"><a href="https://www.google.com/maps?q=${escaparHtml(
+              p.latitud_entrega
+            )},${escaparHtml(p.longitud_entrega)}" target="_blank" rel="noopener noreferrer" style="color: var(--celeste);">Ver ubicación GPS en Google Maps</a></div>`
+          : "";
       return `
         <article class="card" style="margin-bottom: 0.75rem;">
           <div class="card-header">
@@ -737,6 +1034,7 @@ function renderPedidosAdmin(data) {
             <div>Hora: ${escaparHtml(p.rango_estimado_texto || "Lo antes posible")} · Dirección: ${escaparHtml(
               p.direccion_entrega || "-"
             )}</div>
+            ${linkMaps}
             ${avisoCliente}
             <div style="margin-top: 0.35rem;">${itemsHtml}</div>
           </div>
@@ -748,6 +1046,7 @@ function renderPedidosAdmin(data) {
                  </div>`
               : ""
           }
+          <div id="estado-pedido-fila-${p.id}" class="msg-estado aviso-inline" style="display: none;"></div>
         </article>
       `;
     })
@@ -763,6 +1062,7 @@ function renderPedidosAdmin(data) {
 }
 
 async function cambiarEstadoPedido(pedidoId, estadoActual) {
+  const avisoFila = document.getElementById(`estado-pedido-fila-${pedidoId}`) || el.estadoPedidosAdmin;
   try {
     const res = await fetch(`${API_BASE}/admin/pedidos/${pedidoId}/estado`, {
       method: "PATCH",
@@ -781,15 +1081,141 @@ async function cambiarEstadoPedido(pedidoId, estadoActual) {
       state.ultimoPedido.solicitud_cliente = "ninguna";
       renderSeguimientoPedido();
     }
-    mostrarMensaje(el.estadoAdmin, `Pedido #${pedidoId} marcado como ${estadoActual}.`, false);
     await cargarMenu();
-    await cargarDatosAdmin();
+    await cargarDatosAdmin(false);
+    const avisoActualizado =
+      document.getElementById(`estado-pedido-fila-${pedidoId}`) || el.estadoPedidosAdmin;
+    mostrarMensaje(avisoActualizado, `Pedido #${pedidoId} marcado como ${estadoActual}.`, false, true);
   } catch (err) {
-    mostrarMensaje(el.estadoAdmin, limpiarTextoError(err.message), true);
+    mostrarMensaje(avisoFila, traducirMensajeIngles(err.message), true, true);
   }
 }
 
-async function cargarDatosAdmin() {
+async function cargarConfigDeliveryAdmin() {
+  if (!state.adminToken) return;
+  try {
+    const res = await fetch(`${API_BASE}/admin/configuracion-delivery`, {
+      headers: { "X-Admin-Token": state.adminToken },
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(formatearErrorApi(data, res.status));
+    }
+    if (el.cfgDeliveryHabilitado) {
+      el.cfgDeliveryHabilitado.value = data.delivery_habilitado ? "true" : "false";
+    }
+    if (el.cfgPrecioDelivery && document.activeElement !== el.cfgPrecioDelivery) {
+      el.cfgPrecioDelivery.value = Number(data.precio_delivery_actual || 0).toFixed(2);
+    }
+    if (el.cfgRadioMetros && document.activeElement !== el.cfgRadioMetros) {
+      el.cfgRadioMetros.value = String(data.radio_metros_permitido || 1500);
+    }
+    if (el.cfgLatitudCentro && document.activeElement !== el.cfgLatitudCentro) {
+      el.cfgLatitudCentro.value = String(data.latitud_centro ?? 13.9929);
+    }
+    if (el.cfgLongitudCentro && document.activeElement !== el.cfgLongitudCentro) {
+      el.cfgLongitudCentro.value = String(data.longitud_centro ?? -89.6415);
+    }
+    if (el.cfgWhatsappContacto && document.activeElement !== el.cfgWhatsappContacto) {
+      el.cfgWhatsappContacto.value = data.whatsapp_contacto || "";
+    }
+  } catch (err) {
+    mostrarMensaje(el.estadoDeliveryAdmin, traducirMensajeIngles(err.message), true, false);
+  }
+}
+
+function capturarGpsComoCentroAdmin() {
+  if (!navigator.geolocation) {
+    mostrarMensaje(el.estadoDeliveryAdmin, "Este navegador no soporta ubicación GPS.", true, true);
+    return;
+  }
+  mostrarMensaje(el.estadoDeliveryAdmin, "Obteniendo ubicación GPS actual...", false, false);
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      if (el.cfgLatitudCentro) el.cfgLatitudCentro.value = pos.coords.latitude.toFixed(6);
+      if (el.cfgLongitudCentro) el.cfgLongitudCentro.value = pos.coords.longitude.toFixed(6);
+      mostrarMensaje(
+        el.estadoDeliveryAdmin,
+        `Coordenadas capturadas (${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}). Toca "Guardar zona de domicilio" para aplicarlas.`,
+        false,
+        true
+      );
+    },
+    () => {
+      mostrarMensaje(
+        el.estadoDeliveryAdmin,
+        "No se pudo obtener la ubicación GPS para el centro.",
+        true,
+        true
+      );
+    },
+    { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+  );
+}
+
+async function manejarGuardarConfigDelivery() {
+  if (!state.adminToken) {
+    mostrarMensaje(el.estadoDeliveryAdmin, "Sesión no iniciada.", true, true);
+    return;
+  }
+
+  const habilitado = el.cfgDeliveryHabilitado?.value === "true";
+  const precioParsed = parsearMontoNoNegativo(el.cfgPrecioDelivery?.value);
+  const radioNum = Number(el.cfgRadioMetros?.value);
+  const latParsed = parsearCoordenada(el.cfgLatitudCentro?.value, -90, 90);
+  const lonParsed = parsearCoordenada(el.cfgLongitudCentro?.value, -180, 180);
+  const waVal = String(el.cfgWhatsappContacto?.value || "").trim();
+
+  if (!precioParsed.valido) {
+    mostrarMensaje(el.estadoDeliveryAdmin, "Ingresa una tarifa de envío válida (0 o mayor).", true, true);
+    return;
+  }
+  if (!Number.isFinite(radioNum) || radioNum < 50 || radioNum > 50000) {
+    mostrarMensaje(el.estadoDeliveryAdmin, "Ingresa un radio válido entre 50 y 50,000 metros.", true, true);
+    return;
+  }
+  if (!latParsed.valido || !lonParsed.valido) {
+    mostrarMensaje(el.estadoDeliveryAdmin, "Ingresa latitud y longitud válidas para el centro.", true, true);
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/admin/configuracion-delivery`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Token": state.adminToken,
+      },
+      body: JSON.stringify({
+        delivery_habilitado: habilitado,
+        precio_delivery_actual: precioParsed.monto,
+        radio_metros_permitido: Math.round(radioNum),
+        latitud_centro: latParsed.valor,
+        longitud_centro: lonParsed.valor,
+        whatsapp_contacto: waVal || null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(formatearErrorApi(data, res.status));
+    }
+    await cargarMenu();
+    await cargarConfigDeliveryAdmin();
+    mostrarMensaje(
+      el.estadoDeliveryAdmin,
+      `Zona guardada: centro (${data.latitud_centro}, ${data.longitud_centro}), radio ${data.radio_metros_permitido} m, envío ${formatoDinero(
+        data.precio_delivery_actual
+      )}.`,
+      false,
+      true
+    );
+  } catch (err) {
+    mostrarMensaje(el.estadoDeliveryAdmin, traducirMensajeIngles(err.message), true, true);
+  }
+}
+
+async function cargarDatosAdmin(mostrarAvisoRefresco = false) {
   if (!state.adminToken) return;
   actualizarBotonesPeriodo();
 
@@ -823,14 +1249,24 @@ async function cargarDatosAdmin() {
 
     renderPedidosAdmin(dataPedidos);
     renderReporteVentas(dataVentas);
+    await cargarConfigDeliveryAdmin();
+
+    if (mostrarAvisoRefresco) {
+      mostrarMensaje(
+        el.estadoRefrescoAdmin,
+        `Datos actualizados (${dataVentas.etiqueta_periodo || state.periodoReporte}).`,
+        false,
+        true
+      );
+    }
   } catch (err) {
-    mostrarMensaje(el.estadoAdmin, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoRefrescoAdmin, traducirMensajeIngles(err.message), true, true);
   }
 }
 
 async function manejarGuardarTurno() {
   if (!state.adminToken) {
-    mostrarMensaje(el.estadoAdmin, "Sesión no iniciada.", true);
+    mostrarMensaje(el.estadoTurno, "Sesión no iniciada.", true, true);
     return;
   }
   const turno = el.nuevoTurno?.value || "almuerzo";
@@ -847,21 +1283,22 @@ async function manejarGuardarTurno() {
     if (!res.ok) {
       throw new Error(formatearErrorApi(data, res.status));
     }
-    mostrarMensaje(
-      el.estadoAdmin,
-      `Turno cambiado a "${data.turno_actual || turno}". Las porciones disponibles de los platillos se iniciaron en 0 para cargar las de este turno.`,
-      false
-    );
     await cargarMenu();
-    await cargarDatosAdmin();
+    await cargarDatosAdmin(false);
+    mostrarMensaje(
+      el.estadoTurno,
+      `Turno cambiado a "${data.turno_actual || turno}". Porciones reiniciadas a 0 para este turno.`,
+      false,
+      true
+    );
   } catch (err) {
-    mostrarMensaje(el.estadoAdmin, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoTurno, traducirMensajeIngles(err.message), true, true);
   }
 }
 
 async function manejarGuardarStock() {
   if (!state.adminToken) {
-    mostrarMensaje(el.estadoAdmin, "Sesión no iniciada.", true);
+    mostrarMensaje(el.estadoStock, "Sesión no iniciada.", true, true);
     return;
   }
   const platilloId = Number(el.stockPlatilloId?.value || 0);
@@ -871,7 +1308,7 @@ async function manejarGuardarStock() {
   const nota = String(el.stockNota?.value || "").trim();
 
   if (!platilloId || !Number.isFinite(cantidad) || cantidad < 0) {
-    mostrarMensaje(el.estadoAdmin, "Selecciona un platillo y una cantidad válida.", true);
+    mostrarMensaje(el.estadoStock, "Selecciona un platillo y una cantidad válida.", true, true);
     return;
   }
 
@@ -896,21 +1333,22 @@ async function manejarGuardarStock() {
     if (!res.ok) {
       throw new Error(formatearErrorApi(data, res.status));
     }
-    mostrarMensaje(
-      el.estadoAdmin,
-      `Actualizado "${data.platillo?.nombre}". Disponibles ahora: ${data.platillo?.stock_disponible}.`,
-      false
-    );
     await cargarMenu();
-    await cargarDatosAdmin();
+    await cargarDatosAdmin(false);
+    mostrarMensaje(
+      el.estadoStock,
+      `Actualizado "${data.platillo?.nombre}". Disponibles ahora: ${data.platillo?.stock_disponible}.`,
+      false,
+      true
+    );
   } catch (err) {
-    mostrarMensaje(el.estadoAdmin, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoStock, traducirMensajeIngles(err.message), true, true);
   }
 }
 
 async function manejarVentaPresencial() {
   if (!state.adminToken) {
-    mostrarMensaje(el.estadoAdmin, "Sesión no iniciada.", true);
+    mostrarMensaje(el.estadoVentaPresencial, "Sesión no iniciada.", true, true);
     return;
   }
   const platilloId = Number(el.ventaPresencialPlatillo?.value || 0);
@@ -918,7 +1356,7 @@ async function manejarVentaPresencial() {
   const nota = String(el.ventaPresencialNota?.value || "").trim();
 
   if (!platilloId || !Number.isInteger(cantidad) || cantidad <= 0) {
-    mostrarMensaje(el.estadoAdmin, "Selecciona un platillo y una cantidad mayor a cero.", true);
+    mostrarMensaje(el.estadoVentaPresencial, "Selecciona un platillo y una cantidad mayor a cero.", true, true);
     return;
   }
 
@@ -939,30 +1377,36 @@ async function manejarVentaPresencial() {
     if (!res.ok) {
       throw new Error(formatearErrorApi(data, res.status));
     }
+    await cargarMenu();
+    await cargarDatosAdmin(false);
     mostrarMensaje(
-      el.estadoAdmin,
+      el.estadoVentaPresencial,
       `Venta presencial registrada: ${cantidad} de "${data.platillo?.nombre}" por ${formatoDinero(
         data.total_venta
       )}. Disponibles ahora: ${data.platillo?.stock_disponible}.`,
-      false
+      false,
+      true
     );
-    await cargarMenu();
-    await cargarDatosAdmin();
   } catch (err) {
-    mostrarMensaje(el.estadoAdmin, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoVentaPresencial, traducirMensajeIngles(err.message), true, true);
   }
 }
 
 async function manejarGuardarPrecio() {
   if (!state.adminToken) {
-    mostrarMensaje(el.estadoAdmin, "Sesión no iniciada.", true);
+    mostrarMensaje(el.estadoPrecio, "Sesión no iniciada.", true, true);
     return;
   }
   const platilloId = Number(el.precioPlatilloId?.value || 0);
-  const precio = Number(el.nuevoPrecioPlatillo?.value);
+  const parsed = parsearPrecioEstricto(el.nuevoPrecioPlatillo?.value);
 
-  if (!platilloId || !Number.isFinite(precio) || precio < 0) {
-    mostrarMensaje(el.estadoAdmin, "Selecciona un platillo e ingresa un precio válido.", true);
+  if (!platilloId || !parsed.valido) {
+    mostrarMensaje(
+      el.estadoPrecio,
+      "Ingresa un precio válido mayor que $0.00 (solo números positivos, sin letras ni negativos).",
+      true,
+      true
+    );
     return;
   }
 
@@ -973,21 +1417,22 @@ async function manejarGuardarPrecio() {
         "Content-Type": "application/json",
         "X-Admin-Token": state.adminToken,
       },
-      body: JSON.stringify({ precio_actual: precio }),
+      body: JSON.stringify({ precio_actual: parsed.monto }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(formatearErrorApi(data, res.status));
     }
-    mostrarMensaje(
-      el.estadoAdmin,
-      `Precio de "${data.platillo?.nombre}" actualizado a ${formatoDinero(data.platillo?.precio_actual)}.`,
-      false
-    );
     await cargarMenu();
-    await cargarDatosAdmin();
+    await cargarDatosAdmin(false);
+    mostrarMensaje(
+      el.estadoPrecio,
+      `Precio de "${data.platillo?.nombre}" actualizado a ${formatoDinero(data.platillo?.precio_actual)}.`,
+      false,
+      true
+    );
   } catch (err) {
-    mostrarMensaje(el.estadoAdmin, limpiarTextoError(err.message), true);
+    mostrarMensaje(el.estadoPrecio, traducirMensajeIngles(err.message), true, true);
   }
 }
 
@@ -995,7 +1440,9 @@ function registrarEventos() {
   if (el.btnToggleAdmin) el.btnToggleAdmin.addEventListener("click", abrirFlujoAdmin);
   if (el.btnVolverCliente) el.btnVolverCliente.addEventListener("click", mostrarVistaCliente);
   if (el.adminLoginForm) el.adminLoginForm.addEventListener("submit", manejarLoginAdmin);
-  if (el.btnRefrescarAdmin) el.btnRefrescarAdmin.addEventListener("click", cargarDatosAdmin);
+  if (el.btnRefrescarAdmin) {
+    el.btnRefrescarAdmin.addEventListener("click", () => cargarDatosAdmin(true));
+  }
   if (el.btnCerrarAdmin) el.btnCerrarAdmin.addEventListener("click", cerrarSesionAdmin);
   if (el.btnGuardarTurno) el.btnGuardarTurno.addEventListener("click", manejarGuardarTurno);
   if (el.btnGuardarStock) el.btnGuardarStock.addEventListener("click", manejarGuardarStock);
@@ -1003,12 +1450,19 @@ function registrarEventos() {
     el.btnRegistrarVentaPresencial.addEventListener("click", manejarVentaPresencial);
   }
   if (el.btnGuardarPrecio) el.btnGuardarPrecio.addEventListener("click", manejarGuardarPrecio);
+  if (el.btnGpsCentroAdmin) el.btnGpsCentroAdmin.addEventListener("click", capturarGpsComoCentroAdmin);
+  if (el.btnGuardarConfigDelivery) {
+    el.btnGuardarConfigDelivery.addEventListener("click", manejarGuardarConfigDelivery);
+  }
+
   if (el.precioPlatilloId && el.nuevoPrecioPlatillo) {
     el.precioPlatilloId.addEventListener("change", () => {
       const lista = state.menu?.platillos || [];
       const sel = lista.find((p) => String(p.id) === String(el.precioPlatilloId.value));
       if (sel) {
-        el.nuevoPrecioPlatillo.value = Number(sel.precio_actual || 0).toFixed(2);
+        el.nuevoPrecioPlatillo.value = tienePrecioValido(sel)
+          ? Number(sel.precio_actual).toFixed(2)
+          : "";
       }
     });
   }
@@ -1020,7 +1474,8 @@ function registrarEventos() {
         state.fechaConsulta = "";
         if (el.filtroFechaAdmin) el.filtroFechaAdmin.value = "";
       }
-      await cargarDatosAdmin();
+      await cargarDatosAdmin(false);
+      mostrarMensaje(el.estadoReporte, `Mostrando reporte: ${state.periodoReporte}.`, false, true);
     });
   });
 
@@ -1028,12 +1483,13 @@ function registrarEventos() {
     el.btnConsultarFecha.addEventListener("click", async () => {
       const val = String(el.filtroFechaAdmin.value || "").trim();
       if (!val) {
-        mostrarMensaje(el.estadoAdmin, "Elige una fecha en el selector antes de consultar.", true);
+        mostrarMensaje(el.estadoReporte, "Elige una fecha en el selector antes de consultar.", true, true);
         return;
       }
       state.fechaConsulta = val;
       state.periodoReporte = "fecha";
-      await cargarDatosAdmin();
+      await cargarDatosAdmin(false);
+      mostrarMensaje(el.estadoReporte, `Consultando fecha ${val}.`, false, true);
     });
   }
 
@@ -1044,3 +1500,7 @@ function registrarEventos() {
 
 registrarEventos();
 cargarMenu();
+const pedidoPrevioId = obtenerPedidoActivoDispositivo();
+if (pedidoPrevioId) {
+  consultarPedidoDeEsteDispositivo(pedidoPrevioId);
+}

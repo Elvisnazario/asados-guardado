@@ -1,6 +1,8 @@
 from datetime import date, datetime, time, timedelta, timezone
+import math
 import os
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .db import calcular_distancia_metros, get_connection
 
-app = FastAPI(title="Asados Guardado API", version="1.5.0")
+app = FastAPI(title="Asados Guardado API", version="1.7.0")
 
 cors_origins = [
     origin.strip()
@@ -23,6 +25,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def obtener_zona_sv():
+    try:
+        return ZoneInfo("America/El_Salvador")
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=-6))
+
+
+ZONA_SV = obtener_zona_sv()
+
+
+def es_precio_valido(valor: Optional[float]) -> bool:
+    if valor is None:
+        return False
+    try:
+        num = float(valor)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(num) and num > 0
 
 
 class TurnoPayload(BaseModel):
@@ -45,7 +67,16 @@ class VentaPresencialPayload(BaseModel):
 
 
 class ActualizarPrecioPayload(BaseModel):
-    precio_actual: float = Field(..., ge=0)
+    precio_actual: float = Field(..., gt=0)
+
+
+class ConfiguracionDeliveryPayload(BaseModel):
+    delivery_habilitado: bool
+    precio_delivery_actual: float = Field(..., ge=0)
+    radio_metros_permitido: int = Field(..., gt=0, le=50000)
+    latitud_centro: float = Field(..., ge=-90, le=90)
+    longitud_centro: float = Field(..., ge=-180, le=180)
+    whatsapp_contacto: Optional[str] = Field(default=None, max_length=30)
 
 
 class ActualizarEstadoPedidoPayload(BaseModel):
@@ -53,6 +84,7 @@ class ActualizarEstadoPedidoPayload(BaseModel):
 
 
 class SolicitudClientePedidoPayload(BaseModel):
+    identificador_dispositivo: str = Field(..., min_length=6, max_length=100)
     solicitud: Literal["solicitud_finalizar", "solicitud_cancelar"]
     motivo: Optional[str] = Field(default=None, max_length=250)
 
@@ -64,7 +96,7 @@ class ItemPedidoPayload(BaseModel):
 
 
 class CrearPedidoPayload(BaseModel):
-    identificador_dispositivo: Optional[str] = Field(default=None, max_length=100)
+    identificador_dispositivo: str = Field(..., min_length=6, max_length=100)
     nombre_completo: str = Field(..., min_length=2, max_length=120)
     telefono: str = Field(..., min_length=6, max_length=20)
     direccion_texto: str = Field(..., min_length=3)
@@ -92,8 +124,8 @@ def asegurar_tabla_ventas_presenciales(cur):
             platillo_id INTEGER NOT NULL REFERENCES platillos(id) ON DELETE RESTRICT,
             turno VARCHAR(20) NOT NULL DEFAULT 'almuerzo',
             cantidad INTEGER NOT NULL CHECK (cantidad > 0),
-            precio_unitario NUMERIC(8,2) NOT NULL CHECK (precio_unitario >= 0),
-            total_venta NUMERIC(8,2) NOT NULL CHECK (total_venta >= 0),
+            precio_unitario NUMERIC(8,2) NOT NULL CHECK (precio_unitario > 0),
+            total_venta NUMERIC(8,2) NOT NULL CHECK (total_venta > 0),
             nota VARCHAR(150),
             creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
@@ -101,46 +133,51 @@ def asegurar_tabla_ventas_presenciales(cur):
     )
 
 
-def resolver_rango_periodo(periodo: str, fecha_str: Optional[str]) -> tuple[datetime, datetime, str]:
-    ahora = datetime.now(timezone.utc)
-    inicio_hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+def resolver_rango_periodo(periodo: str, fecha_str: Optional[str]) -> tuple[datetime, datetime, str, str]:
+    ahora_sv = datetime.now(ZONA_SV)
+    inicio_hoy_sv = ahora_sv.replace(hour=0, minute=0, second=0, microsecond=0)
 
     if periodo == "ayer":
-        inicio = inicio_hoy - timedelta(days=1)
-        fin = inicio_hoy
-        return inicio, fin, f"Ayer ({inicio.strftime('%Y-%m-%d')})"
-
-    if periodo == "fecha":
+        inicio_sv = inicio_hoy_sv - timedelta(days=1)
+        fin_sv = inicio_hoy_sv
+        etiqueta = f"Ayer ({inicio_sv.strftime('%Y-%m-%d')} · El Salvador)"
+    elif periodo == "fecha":
         if not fecha_str:
             raise HTTPException(status_code=400, detail="Selecciona una fecha válida")
         try:
             fecha_obj = date.fromisoformat(fecha_str)
         except ValueError:
             raise HTTPException(status_code=400, detail="Formato de fecha inválido (usa AAAA-MM-DD)")
-        inicio = datetime(fecha_obj.year, fecha_obj.month, fecha_obj.day, tzinfo=timezone.utc)
-        fin = inicio + timedelta(days=1)
-        return inicio, fin, f"Fecha {fecha_obj.isoformat()}"
-
-    if periodo == "semana":
-        inicio = inicio_hoy - timedelta(days=ahora.weekday())
-        fin = inicio + timedelta(days=7)
-        return inicio, fin, "Esta semana"
-
-    if periodo == "semana_pasada":
-        inicio_semana_actual = inicio_hoy - timedelta(days=ahora.weekday())
-        inicio = inicio_semana_actual - timedelta(days=7)
-        fin = inicio_semana_actual
-        return inicio, fin, "Semana pasada"
-
-    if periodo == "mes":
-        inicio = inicio_hoy.replace(day=1)
-        if inicio.month == 12:
-            fin = inicio.replace(year=inicio.year + 1, month=1, day=1)
+        inicio_sv = datetime(fecha_obj.year, fecha_obj.month, fecha_obj.day, tzinfo=ZONA_SV)
+        fin_sv = inicio_sv + timedelta(days=1)
+        etiqueta = f"Fecha {fecha_obj.isoformat()} (El Salvador)"
+    elif periodo == "semana":
+        inicio_sv = inicio_hoy_sv - timedelta(days=ahora_sv.weekday())
+        fin_sv = inicio_sv + timedelta(days=7)
+        etiqueta = "Esta semana (El Salvador)"
+    elif periodo == "semana_pasada":
+        inicio_semana_actual = inicio_hoy_sv - timedelta(days=ahora_sv.weekday())
+        inicio_sv = inicio_semana_actual - timedelta(days=7)
+        fin_sv = inicio_semana_actual
+        etiqueta = "Semana pasada (El Salvador)"
+    elif periodo == "mes":
+        inicio_sv = inicio_hoy_sv.replace(day=1)
+        if inicio_sv.month == 12:
+            fin_sv = inicio_sv.replace(year=inicio_sv.year + 1, month=1, day=1)
         else:
-            fin = inicio.replace(month=inicio.month + 1, day=1)
-        return inicio, fin, "Este mes"
+            fin_sv = inicio_sv.replace(month=inicio_sv.month + 1, day=1)
+        etiqueta = "Este mes (El Salvador)"
+    else:
+        inicio_sv = inicio_hoy_sv
+        fin_sv = inicio_hoy_sv + timedelta(days=1)
+        etiqueta = f"Hoy ({inicio_sv.strftime('%Y-%m-%d')} · El Salvador)"
 
-    return inicio_hoy, inicio_hoy + timedelta(days=1), f"Hoy ({inicio_hoy.strftime('%Y-%m-%d')})"
+    return (
+        inicio_sv.astimezone(timezone.utc),
+        fin_sv.astimezone(timezone.utc),
+        etiqueta,
+        inicio_sv.strftime("%Y-%m-%d"),
+    )
 
 
 @app.get("/health")
@@ -152,6 +189,89 @@ def health():
 def verificar_sesion_admin(x_admin_token: Optional[str] = Header(default=None)):
     verificar_admin(x_admin_token)
     return {"autenticado": True}
+
+
+@app.get("/admin/configuracion-delivery")
+def obtener_configuracion_delivery(x_admin_token: Optional[str] = Header(default=None)):
+    verificar_admin(x_admin_token)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    delivery_habilitado,
+                    precio_delivery_actual,
+                    radio_metros_permitido,
+                    latitud_centro,
+                    longitud_centro,
+                    whatsapp_contacto
+                FROM configuracion_operativa
+                WHERE id = 1;
+                """
+            )
+            cfg = cur.fetchone()
+            if not cfg:
+                raise HTTPException(status_code=404, detail="Configuración no encontrada")
+    return {
+        "delivery_habilitado": bool(cfg["delivery_habilitado"]),
+        "precio_delivery_actual": float(cfg["precio_delivery_actual"]),
+        "radio_metros_permitido": int(cfg["radio_metros_permitido"]),
+        "latitud_centro": float(cfg["latitud_centro"]),
+        "longitud_centro": float(cfg["longitud_centro"]),
+        "whatsapp_contacto": cfg["whatsapp_contacto"] or "",
+    }
+
+
+@app.patch("/admin/configuracion-delivery")
+def actualizar_configuracion_delivery(
+    payload: ConfiguracionDeliveryPayload,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    whatsapp_limpio = (payload.whatsapp_contacto or "").strip() or None
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE configuracion_operativa
+                SET delivery_habilitado = %s,
+                    precio_delivery_actual = %s,
+                    radio_metros_permitido = %s,
+                    latitud_centro = %s,
+                    longitud_centro = %s,
+                    whatsapp_contacto = COALESCE(%s, whatsapp_contacto),
+                    actualizado_en = NOW()
+                WHERE id = 1
+                RETURNING
+                    delivery_habilitado,
+                    precio_delivery_actual,
+                    radio_metros_permitido,
+                    latitud_centro,
+                    longitud_centro,
+                    whatsapp_contacto;
+                """,
+                (
+                    payload.delivery_habilitado,
+                    round(float(payload.precio_delivery_actual), 2),
+                    int(payload.radio_metros_permitido),
+                    round(float(payload.latitud_centro), 6),
+                    round(float(payload.longitud_centro), 6),
+                    whatsapp_limpio,
+                ),
+            )
+            actualizada = cur.fetchone()
+            if not actualizada:
+                raise HTTPException(status_code=404, detail="Configuración no encontrada")
+        conn.commit()
+
+    return {
+        "delivery_habilitado": bool(actualizada["delivery_habilitado"]),
+        "precio_delivery_actual": float(actualizada["precio_delivery_actual"]),
+        "radio_metros_permitido": int(actualizada["radio_metros_permitido"]),
+        "latitud_centro": float(actualizada["latitud_centro"]),
+        "longitud_centro": float(actualizada["longitud_centro"]),
+        "whatsapp_contacto": actualizada["whatsapp_contacto"] or "",
+    }
 
 
 @app.get("/menu")
@@ -179,13 +299,28 @@ def obtener_menu():
             )
             platillos = cur.fetchall()
 
+    platillos_procesados = []
+    for p in platillos:
+        precio_ok = es_precio_valido(p.get("precio_actual"))
+        stock_real = int(p.get("stock_disponible") or 0) if precio_ok else 0
+        platillos_procesados.append(
+            {
+                **p,
+                "precio_actual": float(p["precio_actual"]) if p.get("precio_actual") is not None else 0.0,
+                "precio_valido": precio_ok,
+                "stock_disponible": stock_real,
+            }
+        )
+
     return {
         "turno_actual": turno,
         "delivery_habilitado": config["delivery_habilitado"],
         "precio_delivery_actual": float(config["precio_delivery_actual"]),
         "radio_metros_permitido": config["radio_metros_permitido"],
+        "latitud_centro": float(config["latitud_centro"]),
+        "longitud_centro": float(config["longitud_centro"]),
         "whatsapp_contacto": config["whatsapp_contacto"],
-        "platillos": platillos,
+        "platillos": platillos_procesados,
     }
 
 
@@ -307,6 +442,12 @@ def registrar_venta_presencial(
             if not plato:
                 raise HTTPException(status_code=404, detail="Platillo no encontrado")
 
+            if not es_precio_valido(plato.get("precio_actual")):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"'{plato['nombre']}' no tiene un precio válido mayor que $0.00.",
+                )
+
             if plato["stock_disponible"] < payload.cantidad:
                 raise HTTPException(
                     status_code=409,
@@ -364,6 +505,19 @@ def actualizar_precio_platillo(
     x_admin_token: Optional[str] = Header(default=None),
 ):
     verificar_admin(x_admin_token)
+    if not es_precio_valido(payload.precio_actual):
+        raise HTTPException(
+            status_code=400,
+            detail="El precio debe ser un número válido mayor que $0.00.",
+        )
+
+    precio_redondeado = round(float(payload.precio_actual), 2)
+    if precio_redondeado <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="El precio debe ser mayor que $0.00.",
+        )
+
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -373,7 +527,7 @@ def actualizar_precio_platillo(
                 WHERE id = %s
                 RETURNING id, nombre, precio_actual, stock_disponible;
                 """,
-                (round(payload.precio_actual, 2), platillo_id),
+                (precio_redondeado, platillo_id),
             )
             plato = cur.fetchone()
             if not plato:
@@ -388,7 +542,7 @@ def listar_pedidos_admin(
     x_admin_token: Optional[str] = Header(default=None),
 ):
     verificar_admin(x_admin_token)
-    inicio, fin, _ = resolver_rango_periodo("fecha" if fecha else "hoy", fecha)
+    inicio_utc, fin_utc, _, fecha_sv = resolver_rango_periodo("fecha" if fecha else "hoy", fecha)
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -396,7 +550,8 @@ def listar_pedidos_admin(
                 """
                 SELECT
                     p.id, p.turno_pedido, p.tipo_entrega, p.rango_estimado_texto,
-                    p.direccion_entrega, p.subtotal, p.costo_delivery, p.total_pagar,
+                    p.direccion_entrega, p.latitud_entrega, p.longitud_entrega,
+                    p.subtotal, p.costo_delivery, p.total_pagar,
                     p.estado_actual, p.solicitud_cliente, p.motivo_solicitud_cliente,
                     p.requiere_revision_admin, p.creado_en,
                     c.nombre_completo, c.telefono
@@ -406,7 +561,7 @@ def listar_pedidos_admin(
                 ORDER BY p.creado_en DESC, p.id DESC
                 LIMIT 100;
                 """,
-                (inicio, fin),
+                (inicio_utc, fin_utc),
             )
             pedidos = cur.fetchall()
 
@@ -465,6 +620,8 @@ def listar_pedidos_admin(
     resultado = [
         {
             **p,
+            "latitud_entrega": float(p["latitud_entrega"]) if p.get("latitud_entrega") is not None else None,
+            "longitud_entrega": float(p["longitud_entrega"]) if p.get("longitud_entrega") is not None else None,
             "subtotal": float(p["subtotal"]),
             "costo_delivery": float(p["costo_delivery"]),
             "total_pagar": float(p["total_pagar"]),
@@ -474,7 +631,7 @@ def listar_pedidos_admin(
     ]
 
     return {
-        "fecha_filtro": inicio.strftime("%Y-%m-%d"),
+        "fecha_filtro": fecha_sv,
         "pedidos": resultado,
         "notificaciones": notificaciones,
     }
@@ -557,7 +714,7 @@ def reporte_ventas_admin(
     x_admin_token: Optional[str] = Header(default=None),
 ):
     verificar_admin(x_admin_token)
-    inicio, fin, etiqueta = resolver_rango_periodo(periodo, fecha)
+    inicio_utc, fin_utc, etiqueta, fecha_sv = resolver_rango_periodo(periodo, fecha)
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -573,7 +730,7 @@ def reporte_ventas_admin(
                 FROM pedidos
                 WHERE creado_en >= %s AND creado_en < %s;
                 """,
-                (inicio, fin),
+                (inicio_utc, fin_utc),
             )
             resumen_pedidos = cur.fetchone()
 
@@ -584,7 +741,7 @@ def reporte_ventas_admin(
                 FROM ventas_presenciales
                 WHERE creado_en >= %s AND creado_en < %s;
                 """,
-                (inicio, fin),
+                (inicio_utc, fin_utc),
             )
             resumen_presencial = cur.fetchone()
 
@@ -620,7 +777,7 @@ def reporte_ventas_admin(
                 LEFT JOIN ventas_pres vpr ON vpr.platillo_id = pl.id
                 ORDER BY pl.id;
                 """,
-                (inicio, fin, inicio, fin),
+                (inicio_utc, fin_utc, inicio_utc, fin_utc),
             )
             por_platillo = cur.fetchall()
 
@@ -632,7 +789,7 @@ def reporte_ventas_admin(
     return {
         "periodo": periodo,
         "etiqueta_periodo": etiqueta,
-        "fecha_inicio": inicio.strftime("%Y-%m-%d"),
+        "fecha_inicio": fecha_sv,
         "pedidos_validos": int(resumen_pedidos["pedidos_validos"] or 0),
         "pedidos_finalizados": int(resumen_pedidos["pedidos_finalizados"] or 0),
         "pedidos_pendientes": int(resumen_pedidos["pedidos_pendientes"] or 0),
@@ -669,9 +826,12 @@ def crear_pedido(payload: CrearPedidoPayload):
 
             if payload.tipo_entrega == "domicilio":
                 if not config["delivery_habilitado"]:
-                    raise HTTPException(status_code=400, detail="Delivery deshabilitado")
+                    raise HTTPException(status_code=400, detail="El envío a domicilio está deshabilitado")
                 if payload.latitud_entrega is None or payload.longitud_entrega is None:
-                    raise HTTPException(status_code=400, detail="Falta ubicación GPS")
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Para pedidos a domicilio es obligatoria la ubicación GPS",
+                    )
                 distancia = calcular_distancia_metros(
                     float(config["latitud_centro"]),
                     float(config["longitud_centro"]),
@@ -682,7 +842,7 @@ def crear_pedido(payload: CrearPedidoPayload):
                     zona_gps_valida = False
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Fuera de zona ({distancia} m > {config['radio_metros_permitido']} m)",
+                        detail=f"Pedido rechazado por estar fuera de zona ({distancia} m > {config['radio_metros_permitido']} m)",
                     )
                 costo_delivery = float(config["precio_delivery_actual"])
 
@@ -704,6 +864,12 @@ def crear_pedido(payload: CrearPedidoPayload):
                 if not plato or not plato["activo_en_menu"]:
                     conn.rollback()
                     raise HTTPException(status_code=400, detail="Platillo no disponible")
+                if not es_precio_valido(plato.get("precio_actual")):
+                    conn.rollback()
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"'{plato['nombre']}' no tiene un precio válido configurado (debe ser mayor que $0.00)",
+                    )
                 if plato["stock_disponible"] < item.cantidad:
                     conn.rollback()
                     raise HTTPException(
@@ -715,7 +881,7 @@ def crear_pedido(payload: CrearPedidoPayload):
                     "UPDATE platillos SET stock_disponible = %s, actualizado_en = NOW() WHERE id = %s;",
                     (plato["stock_disponible"] - item.cantidad, plato["id"]),
                 )
-                precio_unit = float(plato["precio_actual"])
+                precio_unit = round(float(plato["precio_actual"]), 2)
                 subtotal_linea = round(precio_unit * item.cantidad, 2)
                 subtotal = round(subtotal + subtotal_linea, 2)
                 guarnicion = (
@@ -734,53 +900,33 @@ def crear_pedido(payload: CrearPedidoPayload):
                     }
                 )
 
-            if payload.identificador_dispositivo:
-                cur.execute(
-                    """
-                    INSERT INTO clientes (
-                        identificador_dispositivo, nombre_completo, telefono, direccion_texto,
-                        latitud, longitud, consentimiento_datos
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (identificador_dispositivo) DO UPDATE SET
-                        nombre_completo = EXCLUDED.nombre_completo,
-                        telefono = EXCLUDED.telefono,
-                        direccion_texto = EXCLUDED.direccion_texto,
-                        latitud = COALESCE(EXCLUDED.latitud, clientes.latitud),
-                        longitud = COALESCE(EXCLUDED.longitud, clientes.longitud),
-                        consentimiento_datos = EXCLUDED.consentimiento_datos,
-                        actualizado_en = NOW()
-                    RETURNING id;
-                    """,
-                    (
-                        payload.identificador_dispositivo,
-                        payload.nombre_completo,
-                        payload.telefono,
-                        payload.direccion_texto,
-                        payload.latitud_entrega,
-                        payload.longitud_entrega,
-                        payload.consentimiento_datos,
-                    ),
+            cur.execute(
+                """
+                INSERT INTO clientes (
+                    identificador_dispositivo, nombre_completo, telefono, direccion_texto,
+                    latitud, longitud, consentimiento_datos
                 )
-            else:
-                cur.execute(
-                    """
-                    INSERT INTO clientes (
-                        nombre_completo, telefono, direccion_texto,
-                        latitud, longitud, consentimiento_datos
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    RETURNING id;
-                    """,
-                    (
-                        payload.nombre_completo,
-                        payload.telefono,
-                        payload.direccion_texto,
-                        payload.latitud_entrega,
-                        payload.longitud_entrega,
-                        payload.consentimiento_datos,
-                    ),
-                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (identificador_dispositivo) DO UPDATE SET
+                    nombre_completo = EXCLUDED.nombre_completo,
+                    telefono = EXCLUDED.telefono,
+                    direccion_texto = EXCLUDED.direccion_texto,
+                    latitud = COALESCE(EXCLUDED.latitud, clientes.latitud),
+                    longitud = COALESCE(EXCLUDED.longitud, clientes.longitud),
+                    consentimiento_datos = EXCLUDED.consentimiento_datos,
+                    actualizado_en = NOW()
+                RETURNING id;
+                """,
+                (
+                    payload.identificador_dispositivo,
+                    payload.nombre_completo,
+                    payload.telefono,
+                    payload.direccion_texto,
+                    payload.latitud_entrega,
+                    payload.longitud_entrega,
+                    payload.consentimiento_datos,
+                ),
+            )
             cliente_id = cur.fetchone()["id"]
             total_pagar = round(subtotal + costo_delivery, 2)
             direccion_final = (
@@ -857,20 +1003,32 @@ def crear_pedido(payload: CrearPedidoPayload):
 
 
 @app.get("/pedidos/{pedido_id}")
-def consultar_pedido_cliente(pedido_id: int):
+def consultar_pedido_cliente(
+    pedido_id: int,
+    identificador_dispositivo: str = Query(..., min_length=6, max_length=100),
+):
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, estado_actual, solicitud_cliente, motivo_solicitud_cliente, total_pagar, turno_pedido
-                FROM pedidos
-                WHERE id = %s;
+                SELECT
+                    p.id, p.estado_actual, p.solicitud_cliente,
+                    p.motivo_solicitud_cliente, p.total_pagar, p.turno_pedido,
+                    p.tipo_entrega, p.direccion_entrega, p.rango_estimado_texto,
+                    p.latitud_entrega, p.longitud_entrega,
+                    c.nombre_completo, c.telefono
+                FROM pedidos p
+                JOIN clientes c ON c.id = p.cliente_id
+                WHERE p.id = %s AND c.identificador_dispositivo = %s;
                 """,
-                (pedido_id,),
+                (pedido_id, identificador_dispositivo),
             )
             pedido = cur.fetchone()
             if not pedido:
-                raise HTTPException(status_code=404, detail="Pedido no encontrado")
+                raise HTTPException(
+                    status_code=404,
+                    detail="Pedido no encontrado para este dispositivo",
+                )
 
     return {
         "pedido_id": pedido["id"],
@@ -879,6 +1037,13 @@ def consultar_pedido_cliente(pedido_id: int):
         "motivo_solicitud_cliente": pedido["motivo_solicitud_cliente"],
         "total_pagar": float(pedido["total_pagar"]),
         "turno_pedido": pedido["turno_pedido"],
+        "tipo_entrega": pedido["tipo_entrega"],
+        "direccion_entrega": pedido["direccion_entrega"],
+        "rango_estimado_texto": pedido["rango_estimado_texto"],
+        "latitud_entrega": float(pedido["latitud_entrega"]) if pedido["latitud_entrega"] is not None else None,
+        "longitud_entrega": float(pedido["longitud_entrega"]) if pedido["longitud_entrega"] is not None else None,
+        "nombre_completo": pedido["nombre_completo"],
+        "telefono": pedido["telefono"],
     }
 
 
@@ -887,12 +1052,21 @@ def registrar_solicitud_cliente(pedido_id: int, payload: SolicitudClientePedidoP
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, estado_actual FROM pedidos WHERE id = %s FOR UPDATE;",
-                (pedido_id,),
+                """
+                SELECT p.id, p.estado_actual
+                FROM pedidos p
+                JOIN clientes c ON c.id = p.cliente_id
+                WHERE p.id = %s AND c.identificador_dispositivo = %s
+                FOR UPDATE OF p;
+                """,
+                (pedido_id, payload.identificador_dispositivo),
             )
             pedido = cur.fetchone()
             if not pedido:
-                raise HTTPException(status_code=404, detail="Pedido no encontrado")
+                raise HTTPException(
+                    status_code=404,
+                    detail="Pedido no encontrado para este dispositivo",
+                )
 
             if pedido["estado_actual"] in ("finalizado", "cancelado"):
                 raise HTTPException(

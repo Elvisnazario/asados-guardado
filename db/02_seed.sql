@@ -1,32 +1,31 @@
--- ============================================================================
--- DATOS SEMILLA INICIALES: ASADOS GUARDADO
--- Precios y delivery inician en 0.00; stock inicia en 0 hasta definir el dia.
--- ============================================================================
-
 INSERT INTO configuracion_operativa (
     id,
     turno_actual,
+    delivery_habilitado,
+    precio_delivery_actual,
     latitud_centro,
     longitud_centro,
     radio_metros_permitido,
-    precio_delivery_actual,
-    delivery_habilitado,
-    whatsapp_contacto,
-    aviso_privacidad_version
-) VALUES (
+    whatsapp_contacto
+)
+VALUES (
     1,
     'almuerzo',
-    13.9800000,
-    -89.6000000,
-    1500,
-    0.00,
     TRUE,
-    '+503 7904 6927',
-    'v1.0'
+    1.50,
+    13.992900,
+    -89.641500,
+    1500,
+    '50370000000'
 )
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+    latitud_centro = EXCLUDED.latitud_centro,
+    longitud_centro = EXCLUDED.longitud_centro,
+    radio_metros_permitido = EXCLUDED.radio_metros_permitido,
+    actualizado_en = NOW();
 
 INSERT INTO platillos (
+    id,
     nombre,
     guarnicion_almuerzo,
     guarnicion_cena,
@@ -34,76 +33,19 @@ INSERT INTO platillos (
     incluye_queso_toreado,
     precio_actual,
     stock_disponible,
-    activo_en_menu
-) VALUES
-    (
-        'Pechuga a la plancha',
-        'Chimol, arroz, jalapeno y cebollines',
-        'Chimol, casamiento, jalapeno y cebollines',
-        2,
-        FALSE,
-        0.00,
-        0,
-        TRUE
-    ),
-    (
-        'Pescado frito',
-        'Chimol, arroz, jalapeno y cebollines',
-        'Chimol, casamiento, jalapeno y cebollines',
-        2,
-        FALSE,
-        0.00,
-        0,
-        TRUE
-    ),
-    (
-        'Mar y tierra',
-        'Chimol, arroz, jalapeno y cebollines',
-        'Chimol, casamiento, jalapeno y cebollines',
-        3,
-        FALSE,
-        0.00,
-        0,
-        TRUE
-    ),
-    (
-        'Camarones al ajillo',
-        'Chimol, arroz, jalapeno y cebollines',
-        'Chimol, casamiento, jalapeno y cebollines',
-        2,
-        FALSE,
-        0.00,
-        0,
-        TRUE
-    ),
-    (
-        'Carne asada',
-        'Chimol, arroz, jalapeno y cebollines',
-        'Chimol, casamiento, jalapeno y cebollines',
-        2,
-        FALSE,
-        0.00,
-        0,
-        TRUE
-    ),
-    (
-        'Carne salada',
-        'Chimol, arroz, queso toreado, jalapeno y cebollines',
-        'Chimol, casamiento, queso toreado, jalapeno y cebollines',
-        2,
-        TRUE,
-        0.00,
-        0,
-        TRUE
-    ),
-    (
-        'Pescado con camarones',
-        'Chimol, arroz, jalapeno y cebollines',
-        'Chimol, casamiento, jalapeno y cebollines',
-        2,
-        FALSE,
-        0.00,
-        0,
-        TRUE
-    )
-ON CONFLICT (nombre) DO NOTHING;
+    activo_en_menu,
+    imagen_url
+)
+VALUES
+    (1, 'Pechuga a la plancha', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 6.75, 0, TRUE, './img/pechuga-plancha.jpeg'),
+    (2, 'Pescado frito', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 7.50, 0, TRUE, './img/pescado-frito.jpeg'),
+    (3, 'Mar y tierra', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 8.50, 0, TRUE, './img/mar-y-tierra.jpeg'),
+    (4, 'Camarones al ajillo', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 6.50, 0, TRUE, './img/camarones-ajillo.jpeg'),
+    (5, 'Carne asada', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 6.50, 0, TRUE, './img/carne-asada.jpeg'),
+    (6, 'Carne salada', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 6.50, 0, TRUE, './img/carne-salada.jpeg'),
+    (7, 'Pescado con camarones', 'Arroz, ensalada fresca y frijoles', 'Frijoles, ensalada fresca y chirmol', 3, TRUE, 8.00, 0, TRUE, './img/pescado-camarones.jpeg')
+ON CONFLICT (id) DO UPDATE SET
+    imagen_url = EXCLUDED.imagen_url,
+    actualizado_en = NOW();
+
+SELECT setval(pg_get_serial_sequence('platillos', 'id'), COALESCE((SELECT MAX(id) FROM platillos), 1), true);
