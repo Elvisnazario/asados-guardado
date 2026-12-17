@@ -56,19 +56,6 @@ function obtenerPedidoActivoDispositivo() {
   return Number.isInteger(num) && num > 0 ? num : null;
 }
 
-function parsearPrecioEstricto(valorInput) {
-  const texto = String(valorInput ?? "").trim().replace(",", ".");
-  if (!texto) return { valido: false, monto: 0 };
-  if (!/^\d+(\.\d{1,2})?$/.test(texto)) {
-    return { valido: false, monto: 0 };
-  }
-  const monto = Number(texto);
-  if (!Number.isFinite(monto) || monto <= 0) {
-    return { valido: false, monto: 0 };
-  }
-  return { valido: true, monto: Number(monto.toFixed(2)) };
-}
-
 function parsearMontoNoNegativo(valorInput) {
   const texto = String(valorInput ?? "").trim().replace(",", ".");
   if (!texto) return { valido: false, monto: 0 };
@@ -97,7 +84,7 @@ function tienePrecioValido(plato) {
   if (typeof plato.precio_valido === "boolean") {
     return plato.precio_valido;
   }
-  const num = Number(plato.precio_actual);
+  const num = Number(plato.precio_base ?? plato.precio_actual);
   return Number.isFinite(num) && num > 0;
 }
 
@@ -110,6 +97,7 @@ const state = {
   toastTimer: null,
   periodoReporte: "hoy",
   fechaConsulta: "",
+  pedidosAdminCache: [],
 };
 
 const el = {
@@ -138,6 +126,8 @@ const el = {
   estadoLogin: document.getElementById("estado-login"),
 
   adminPanel: document.getElementById("admin-panel"),
+  btnManualUsuario: document.getElementById("btn-manual-usuario"),
+  manualUsuarioBox: document.getElementById("manual-usuario-box"),
   btnRefrescarAdmin: document.getElementById("btn-refrescar-admin"),
   btnCerrarAdmin: document.getElementById("btn-cerrar-admin"),
   estadoRefrescoAdmin: document.getElementById("estado-refresco-admin"),
@@ -162,6 +152,12 @@ const el = {
   btnGuardarPrecio: document.getElementById("btn-guardar-precio"),
   estadoPrecio: document.getElementById("estado-precio"),
 
+  ofertaPlatilloId: document.getElementById("oferta_platillo_id"),
+  ofertaDescuentoPct: document.getElementById("oferta_descuento_pct"),
+  btnAplicarOferta: document.getElementById("btn-aplicar-oferta"),
+  btnQuitarOferta: document.getElementById("btn-quitar-oferta"),
+  estadoOferta: document.getElementById("estado-oferta"),
+
   cfgDeliveryHabilitado: document.getElementById("cfg_delivery_habilitado"),
   cfgPrecioDelivery: document.getElementById("cfg_precio_delivery"),
   cfgRadioMetros: document.getElementById("cfg_radio_metros"),
@@ -171,6 +167,13 @@ const el = {
   btnGpsCentroAdmin: document.getElementById("btn-gps-centro-admin"),
   btnGuardarConfigDelivery: document.getElementById("btn-guardar-config-delivery"),
   estadoDeliveryAdmin: document.getElementById("estado-delivery-admin"),
+
+  passActualAdmin: document.getElementById("pass_actual_admin"),
+  passNuevaAdmin: document.getElementById("pass_nueva_admin"),
+  btnCambiarPassword: document.getElementById("btn-cambiar-password"),
+  estadoPasswordAdmin: document.getElementById("estado-password-admin"),
+  btnResetearSistema: document.getElementById("btn-resetear-sistema"),
+  estadoResetSistema: document.getElementById("estado-reset-sistema"),
 
   filtroFechaAdmin: document.getElementById("filtro_fecha_admin"),
   btnConsultarFecha: document.getElementById("btn-consultar-fecha"),
@@ -227,6 +230,9 @@ function traducirCampo(campo) {
     longitud_centro: "longitud centro",
     radio_metros_permitido: "radio en metros",
     precio_delivery_actual: "tarifa de envío",
+    descuento_porcentaje: "porcentaje de descuento",
+    password_actual: "contraseña actual",
+    password_nueva: "nueva contraseña",
   };
   return mapa[campo] || campo;
 }
@@ -302,57 +308,110 @@ function formatearErrorApi(data, status) {
   return traducirMensajeIngles(data.detail) || fallback;
 }
 
-function construirUrlWhatsAppPedido(pedidoInfo) {
-  const lat = pedidoInfo?.latitud_entrega;
-  const lon = pedidoInfo?.longitud_entrega;
-  const tieneGps =
-    typeof lat === "number" &&
-    typeof lon === "number" &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lon);
+function normalizarTelefonoWhatsApp(rawTelefono) {
+  const digitos = String(rawTelefono ?? "").replace(/\D/g, "");
+  if (!digitos) return "";
+  if (digitos.length === 8) {
+    return `503${digitos}`;
+  }
+  return digitos;
+}
 
-  const itemsTexto = (pedidoInfo?.items || [])
-    .map((it) => `- ${it.nombre} x${it.cantidad} (${formatoDinero(it.precio_unitario * it.cantidad)})`)
+function obtenerDestinoWhatsAppAdmin() {
+  const desdeInput = normalizarTelefonoWhatsApp(el.cfgWhatsappContacto?.value);
+  if (desdeInput) return desdeInput;
+  const desdeMenu = normalizarTelefonoWhatsApp(state.menu?.whatsapp_contacto);
+  return desdeMenu;
+}
+
+function construirTextoWhatsAppAdmin(pedido) {
+  const lat = pedido?.latitud_entrega;
+  const lon = pedido?.longitud_entrega;
+  const tieneGps =
+    lat !== null &&
+    lat !== undefined &&
+    lon !== null &&
+    lon !== undefined &&
+    Number.isFinite(Number(lat)) &&
+    Number.isFinite(Number(lon));
+
+  const itemsTexto = (pedido?.items || [])
+    .map(
+      (it) =>
+        `- ${it.nombre_platillo || it.nombre} x${it.cantidad} (${formatoDinero(
+          it.subtotal_linea ?? Number(it.precio_unitario || 0) * Number(it.cantidad || 0)
+        )})`
+    )
     .join("\n");
 
   const lineas = [
-    `*Pedido #${pedidoInfo?.pedido_id ?? ""} — Asados Guardado*`,
-    `Cliente: ${pedidoInfo?.nombre_completo || "-"}`,
-    `Teléfono: ${pedidoInfo?.telefono || "-"}`,
-    `Entrega: ${pedidoInfo?.tipo_entrega || "-"}`,
-    `Hora: ${pedidoInfo?.rango_estimado_texto || "Lo antes posible"}`,
-    `Dirección: ${pedidoInfo?.direccion_texto || "-"}`,
+    `*Pedido #${pedido?.id ?? pedido?.pedido_id ?? ""} — Asados Guardado*`,
+    `Estado: ${pedido?.estado_actual || "pendiente"}`,
+    `Cliente: ${pedido?.nombre_completo || "-"}`,
+    `Teléfono cliente: ${pedido?.telefono || "-"}`,
+    `Entrega: ${pedido?.tipo_entrega || "-"}`,
+    `Hora: ${pedido?.rango_estimado_texto || "Lo antes posible"}`,
+    `Dirección: ${pedido?.direccion_entrega || pedido?.direccion_texto || "-"}`,
     itemsTexto ? `Detalle:\n${itemsTexto}` : "",
-    `Total: ${formatoDinero(pedidoInfo?.total_pagar || 0)}`,
+    `Total: ${formatoDinero(pedido?.total_pagar || 0)}`,
   ];
 
   if (tieneGps) {
-    lineas.push(`Ubicación GPS (Google Maps): https://www.google.com/maps?q=${lat},${lon}`);
-  } else if (pedidoInfo?.tipo_entrega === "para_llevar") {
+    lineas.push(`Ubicación GPS (Google Maps): https://www.google.com/maps?q=${Number(lat)},${Number(lon)}`);
+  } else if (pedido?.tipo_entrega === "para_llevar") {
     lineas.push("Modalidad: Para llevar (sin envío a domicilio)");
   }
 
-  const textoCodificado = encodeURIComponent(lineas.filter(Boolean).join("\n"));
-  const numeroLimpio = String(state.menu?.whatsapp_contacto || "").replace(/\D/g, "");
-  return numeroLimpio
-    ? `https://wa.me/${numeroLimpio}?text=${textoCodificado}`
-    : `https://wa.me/?text=${textoCodificado}`;
+  return lineas.filter(Boolean).join("\n");
+}
+
+function enviarPedidoPorWhatsAppAdmin(pedidoId) {
+  const pedido = (state.pedidosAdminCache || []).find((p) => Number(p.id) === Number(pedidoId));
+  const avisoFila = document.getElementById(`estado-pedido-fila-${pedidoId}`) || el.estadoPedidosAdmin;
+
+  if (!pedido) {
+    mostrarMensaje(avisoFila, "No se encontraron los datos del pedido para enviar por WhatsApp.", true, true);
+    return;
+  }
+
+  const destinoAdmin = obtenerDestinoWhatsAppAdmin();
+  if (!destinoAdmin) {
+    mostrarMensaje(
+      avisoFila,
+      "Configurá primero el número en 'WhatsApp destino (administración)' dentro de Zona a domicilio.",
+      true,
+      true
+    );
+    return;
+  }
+
+  const texto = construirTextoWhatsAppAdmin(pedido);
+  const urlWa = `https://wa.me/${destinoAdmin}?text=${encodeURIComponent(texto)}`;
+  window.open(urlWa, "_blank", "noopener,noreferrer");
+  mostrarMensaje(avisoFila, `Abriendo WhatsApp hacia el destino ${destinoAdmin} con el detalle del pedido #${pedidoId}.`, false, false);
 }
 
 function poblarSelectoresPlatillos(platillos) {
-  const selects = [el.stockPlatilloId, el.ventaPresencialPlatillo, el.precioPlatilloId].filter(Boolean);
+  const selects = [
+    el.stockPlatilloId,
+    el.ventaPresencialPlatillo,
+    el.precioPlatilloId,
+    el.ofertaPlatilloId,
+  ].filter(Boolean);
   if (!selects.length) return;
 
   const lista = Array.isArray(platillos) ? platillos : [];
   selects.forEach((sel) => {
     const prevVal = sel.value;
     sel.innerHTML = lista
-      .map(
-        (p) =>
-          `<option value="${escaparHtml(p.id)}">${escaparHtml(p.nombre)} (disp: ${escaparHtml(
-            p.stock_disponible ?? 0
-          )} · ${tienePrecioValido(p) ? formatoDinero(p.precio_actual) : "Sin precio válido"})</option>`
-      )
+      .map((p) => {
+        const base = Number(p.precio_base ?? p.precio_actual ?? 0);
+        const infoOferta = p.oferta_activa ? ` · OFERTA -${Number(p.descuento_porcentaje || 0)}%` : "";
+        const infoPrecio = tienePrecioValido(p) ? formatoDinero(base) : "Sin precio";
+        return `<option value="${escaparHtml(p.id)}">${escaparHtml(p.nombre)} (disp: ${escaparHtml(
+          p.stock_disponible ?? 0
+        )} · ${infoPrecio}${infoOferta})</option>`;
+      })
       .join("");
     if (prevVal && lista.some((p) => String(p.id) === String(prevVal))) {
       sel.value = prevVal;
@@ -362,9 +421,8 @@ function poblarSelectoresPlatillos(platillos) {
   if (el.precioPlatilloId && el.nuevoPrecioPlatillo && lista.length) {
     const seleccionado = lista.find((p) => String(p.id) === String(el.precioPlatilloId.value));
     if (seleccionado && document.activeElement !== el.nuevoPrecioPlatillo) {
-      el.nuevoPrecioPlatillo.value = tienePrecioValido(seleccionado)
-        ? Number(seleccionado.precio_actual).toFixed(2)
-        : "";
+      const base = Number(seleccionado.precio_base ?? seleccionado.precio_actual ?? 0);
+      el.nuevoPrecioPlatillo.value = base > 0 ? base.toFixed(2) : "0.00";
     }
   }
 }
@@ -392,25 +450,41 @@ function renderMenu() {
 
   el.menuGrid.innerHTML = disponibles
     .map((plato) => {
-      const imagenSrc = escaparHtml(plato.imagen_url || "/logo-asados.png");
+      const imagenSrc = escaparHtml(plato.imagen_url || "./logo-asados.png");
       const stock = Number(plato.stock_disponible || 0);
       const stockClase = stock <= 3 ? "stock-bajo" : "stock-ok";
       const extras = [];
       if (plato.cantidad_tortillas) extras.push(`${escaparHtml(plato.cantidad_tortillas)} tortillas`);
       if (plato.incluye_queso_toreado) extras.push("Queso toreado");
 
+      const esOferta = Boolean(plato.oferta_activa) && Number(plato.descuento_porcentaje || 0) > 0;
+      const precioBase = Number(plato.precio_base ?? plato.precio_actual ?? 0);
+      const precioActual = Number(plato.precio_actual ?? 0);
+      const pct = Number(plato.descuento_porcentaje || 0);
+
+      const precioHtml = esOferta
+        ? `<div class="precio-bloque">
+             <span class="precio-anterior">${formatoDinero(precioBase)}</span>
+             <span class="descuento-tag">-${pct}% desc.</span>
+             <span class="precio-badge precio-badge-oferta">${formatoDinero(precioActual)}</span>
+           </div>`
+        : `<div class="precio-bloque">
+             <span class="precio-badge">${formatoDinero(precioActual)}</span>
+           </div>`;
+
       return `
-        <article class="card">
+        <article class="card ${esOferta ? "card-oferta" : ""}">
           <div>
+            ${esOferta ? `<div class="badge-oferta-dia">Oferta especial del día</div>` : ""}
             <img
               src="${imagenSrc}"
               alt="${escaparHtml(plato.nombre)}"
               class="plato-img"
-              onerror="this.onerror=null;this.src='/logo-asados.png';"
+              onerror="this.onerror=null;this.src='./logo-asados.png';"
             />
             <div class="card-header">
               <div class="card-title">${escaparHtml(plato.nombre)}</div>
-              <span class="precio-badge">${formatoDinero(plato.precio_actual)}</span>
+              ${precioHtml}
             </div>
             <div class="card-meta" style="margin-top: 0.35rem;">
               ${extras.length ? `<div>${extras.join(" · ")}</div>` : ""}
@@ -446,18 +520,20 @@ function agregarAlCarrito(platilloId) {
   const stockMax = Number(plato.stock_disponible || 0);
   if (stockMax <= 0) return;
 
+  const precioUnit = Number(plato.precio_actual || 0);
   const existente = state.carrito.find((item) => Number(item.platillo_id) === Number(platilloId));
   let cantidadEnPedido = 1;
   if (existente) {
     if (existente.cantidad < stockMax) {
       existente.cantidad += 1;
     }
+    existente.precio_unitario = precioUnit;
     cantidadEnPedido = existente.cantidad;
   } else {
     state.carrito.push({
       platillo_id: Number(plato.id),
       nombre: plato.nombre,
-      precio_unitario: Number(plato.precio_actual || 0),
+      precio_unitario: precioUnit,
       cantidad: 1,
       stock_disponible: stockMax,
     });
@@ -565,7 +641,6 @@ function renderSeguimientoPedido() {
     ped.solicitud_cliente && ped.solicitud_cliente !== "ninguna"
       ? `<div>Solicitud enviada a administración: <strong>${escaparHtml(ped.solicitud_cliente)}</strong></div>`
       : "";
-  const urlWa = construirUrlWhatsAppPedido(ped);
 
   el.seguimientoPedido.style.display = "block";
   el.seguimientoPedido.innerHTML = `
@@ -577,7 +652,6 @@ function renderSeguimientoPedido() {
       ${textoSolicitud}
     </div>
     <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
-      <a href="${escaparHtml(urlWa)}" target="_blank" rel="noopener noreferrer" class="btn btn-fucsia">Enviar resumen y GPS por WhatsApp</a>
       <button id="btn-refrescar-pedido-cliente" type="button" class="btn btn-morado">Actualizar estado</button>
       ${
         !yaCerrado
@@ -586,13 +660,14 @@ function renderSeguimientoPedido() {
           : ""
       }
     </div>
+    <div id="estado-seguimiento-cliente" class="msg-estado aviso-inline" style="display: none;"></div>
   `;
 
   const btnRef = document.getElementById("btn-refrescar-pedido-cliente");
   const btnFin = document.getElementById("btn-cliente-finalizar");
   const btnCan = document.getElementById("btn-cliente-cancelar");
   if (btnRef) {
-    btnRef.addEventListener("click", () => consultarPedidoDeEsteDispositivo(ped.pedido_id));
+    btnRef.addEventListener("click", () => consultarPedidoDeEsteDispositivo(ped.pedido_id, true));
   }
   if (btnFin) {
     btnFin.addEventListener("click", () => enviarSolicitudCliente(ped.pedido_id, "solicitud_finalizar"));
@@ -602,14 +677,16 @@ function renderSeguimientoPedido() {
   }
 }
 
-async function consultarPedidoDeEsteDispositivo(pedidoId) {
+async function consultarPedidoDeEsteDispositivo(pedidoId, mostrarAvisoManual = false) {
   if (!pedidoId) return;
   const devId = obtenerIdDispositivo();
+  const avisoSeg = document.getElementById("estado-seguimiento-cliente");
   try {
     const params = new URLSearchParams({ identificador_dispositivo: devId });
     const res = await fetch(`${API_BASE}/pedidos/${pedidoId}?${params.toString()}`, {
       cache: "no-store",
     });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 404) {
         pedidoActivoMemoria = null;
@@ -621,9 +698,11 @@ async function consultarPedidoDeEsteDispositivo(pedidoId) {
         state.ultimoPedido = null;
         renderSeguimientoPedido();
       }
+      if (mostrarAvisoManual) {
+        mostrarMensaje(avisoSeg, formatearErrorApi(data, res.status), true, true);
+      }
       return;
     }
-    const data = await res.json();
     state.ultimoPedido = {
       ...(state.ultimoPedido || {}),
       pedido_id: data.pedido_id,
@@ -640,8 +719,19 @@ async function consultarPedidoDeEsteDispositivo(pedidoId) {
     };
     guardarPedidoActivoDispositivo(data.pedido_id);
     renderSeguimientoPedido();
-  } catch {
-    // Sin bloquear la carga inicial si la red no está disponible
+    if (mostrarAvisoManual) {
+      const avisoActualizado = document.getElementById("estado-seguimiento-cliente");
+      mostrarMensaje(
+        avisoActualizado,
+        `Estado actualizado del pedido #${data.pedido_id}: ${data.estado_actual}.`,
+        false,
+        true
+      );
+    }
+  } catch (err) {
+    if (mostrarAvisoManual) {
+      mostrarMensaje(avisoSeg, traducirMensajeIngles(err.message), true, true);
+    }
   }
 }
 
@@ -692,6 +782,9 @@ async function cargarMenu() {
     if (el.stockMovimiento && data.turno_actual) {
       el.stockMovimiento.value = data.turno_actual;
     }
+    if (el.cfgWhatsappContacto && !el.cfgWhatsappContacto.value && data.whatsapp_contacto) {
+      el.cfgWhatsappContacto.value = data.whatsapp_contacto;
+    }
     renderMenu();
     renderCarrito();
   } catch (err) {
@@ -723,14 +816,18 @@ function solicitarUbicacion() {
         el.gpsEstado.textContent = `Ubicación GPS lista (${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}).`;
       }
     },
-    () => {
+    (err) => {
       if (el.latitud) el.latitud.value = "";
       if (el.longitud) el.longitud.value = "";
       if (el.gpsEstado) {
-        el.gpsEstado.textContent = "No se pudo obtener el GPS. Activa la ubicación y vuelve a intentar.";
+        const avisoSeguro =
+          !window.isSecureContext && window.location.hostname !== "localhost"
+            ? " En HTTP sin SSL el navegador bloquea el GPS; al subir a HTTPS en la nube funcionará directo."
+            : "";
+        el.gpsEstado.textContent = `No se pudo obtener el GPS (${err?.message || "permiso denegado"}).${avisoSeguro}`;
       }
     },
-    { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
   );
 }
 
@@ -912,7 +1009,7 @@ async function manejarLoginAdmin(event) {
   const usuario = String(el.adminUsuario?.value || "").trim();
   const token = String(el.adminTokenInput?.value || "").trim();
   if (!usuario || !token) {
-    mostrarMensaje(el.estadoLogin, "Ingresa usuario y contraseña/token de administrador.", true, true);
+    mostrarMensaje(el.estadoLogin, "Ingresa usuario y contraseña de administrador.", true, true);
     return;
   }
   try {
@@ -928,6 +1025,7 @@ function cerrarSesionAdmin() {
   state.adminToken = "";
   sessionStorage.removeItem("asados_admin_token");
   if (el.adminTokenInput) el.adminTokenInput.value = "";
+  if (el.manualUsuarioBox) el.manualUsuarioBox.style.display = "none";
   mostrarLoginAdmin();
 }
 
@@ -942,28 +1040,57 @@ function actualizarBotonesPeriodo() {
 
 function renderReporteVentas(rep) {
   if (!el.reporteVentas) return;
-  const filas = (rep.por_platillo || [])
-    .map(
-      (p) =>
-        `<li>${escaparHtml(p.nombre)}: <strong>${escaparHtml(
-          p.unidades_vendidas
-        )}</strong> porciones · <strong>${formatoDinero(p.total_vendido)}</strong></li>`
-    )
-    .join("");
+  const items = rep.por_platillo || [];
+  const totalVentas = Number(rep.ventas_periodo || 0);
+  const ventasPresenciales = Number(rep.ventas_presenciales || 0);
+  const ventasPedidos =
+    rep.ventas_pedidos != null
+      ? Number(rep.ventas_pedidos)
+      : Math.max(0, Number((totalVentas - ventasPresenciales).toFixed(2)));
+
+  const filasHtml = items.length
+    ? items
+        .map(
+          (p) => `
+          <tr>
+            <td>${escaparHtml(p.nombre)}</td>
+            <td class="num">${escaparHtml(p.unidades_vendidas)}</td>
+            <td class="num">${formatoDinero(p.total_vendido)}</td>
+          </tr>
+        `
+        )
+        .join("")
+    : `<tr><td colspan="3">Sin ventas en este período.</td></tr>`;
 
   el.reporteVentas.innerHTML = `
     <div>
-      <strong>Período: ${escaparHtml(rep.etiqueta_periodo)}</strong> ·
-      <strong>Total ventas: ${formatoDinero(rep.ventas_periodo)}</strong>
+      <strong>Período: ${escaparHtml(rep.etiqueta_periodo)}</strong>
+    </div>
+    <div style="margin-top: 0.35rem;">
+      Ventas por pedidos: <strong>${formatoDinero(ventasPedidos)}</strong> ·
+      Ventas presenciales: <strong>${formatoDinero(ventasPresenciales)}</strong> ·
+      <strong>Total ventas (pedidos + presenciales): ${formatoDinero(totalVentas)}</strong>
     </div>
     <div style="margin-top: 0.3rem;">
       Pedidos válidos: <strong>${rep.pedidos_validos}</strong> ·
       Finalizados: <strong>${rep.pedidos_finalizados}</strong> ·
       Pendientes: <strong>${rep.pedidos_pendientes}</strong> ·
-      Cancelados: <strong>${rep.pedidos_cancelados}</strong> ·
-      Ventas presenciales: <strong>${formatoDinero(rep.ventas_presenciales)}</strong>
+      Cancelados: <strong>${rep.pedidos_cancelados}</strong>
     </div>
-    <ul style="margin-top: 0.5rem; padding-left: 1.2rem;">${filas || "<li>Sin ventas en este período.</li>"}</ul>
+    <div class="tabla-reporte-wrap">
+      <table class="tabla-reporte">
+        <thead>
+          <tr>
+            <th>Platillo</th>
+            <th class="num">Porciones</th>
+            <th class="num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filasHtml}
+        </tbody>
+      </table>
+    </div>
   `;
 }
 
@@ -990,7 +1117,9 @@ function renderPedidosAdmin(data) {
   }
 
   if (!el.pedidosLista) return;
-  const pedidos = data.pedidos || [];
+  const pedidos = Array.isArray(data.pedidos) ? data.pedidos : [];
+  state.pedidosAdminCache = pedidos;
+
   if (!pedidos.length) {
     el.pedidosLista.innerHTML = `<p class="card-meta">No hay pedidos registrados en la fecha consultada.</p>`;
     return;
@@ -1019,6 +1148,7 @@ function renderPedidosAdmin(data) {
               p.latitud_entrega
             )},${escaparHtml(p.longitud_entrega)}" target="_blank" rel="noopener noreferrer" style="color: var(--celeste);">Ver ubicación GPS en Google Maps</a></div>`
           : "";
+
       return `
         <article class="card" style="margin-bottom: 0.75rem;">
           <div class="card-header">
@@ -1038,19 +1168,27 @@ function renderPedidosAdmin(data) {
             ${avisoCliente}
             <div style="margin-top: 0.35rem;">${itemsHtml}</div>
           </div>
-          ${
-            puedeAccionar
-              ? `<div style="display: flex; gap: 0.5rem; margin-top: 0.65rem; flex-wrap: wrap;">
-                   <button type="button" class="btn btn-celeste btn-estado-pedido" data-id="${p.id}" data-estado="finalizado">Finalizar pedido</button>
-                   <button type="button" class="btn btn-fucsia btn-estado-pedido" data-id="${p.id}" data-estado="cancelado">Cancelar pedido</button>
-                 </div>`
-              : ""
-          }
+          <div style="display: flex; gap: 0.5rem; margin-top: 0.65rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-fucsia btn-wa-admin" data-id="${p.id}">Enviar info / GPS por WhatsApp</button>
+            ${
+              puedeAccionar
+                ? `<button type="button" class="btn btn-celeste btn-estado-pedido" data-id="${p.id}" data-estado="finalizado">Finalizar pedido</button>
+                   <button type="button" class="btn btn-morado btn-estado-pedido" data-id="${p.id}" data-estado="cancelado">Cancelar pedido</button>`
+                : ""
+            }
+          </div>
           <div id="estado-pedido-fila-${p.id}" class="msg-estado aviso-inline" style="display: none;"></div>
         </article>
       `;
     })
     .join("");
+
+  el.pedidosLista.querySelectorAll(".btn-wa-admin").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pedidoId = Number(btn.getAttribute("data-id"));
+      enviarPedidoPorWhatsAppAdmin(pedidoId);
+    });
+  });
 
   el.pedidosLista.querySelectorAll(".btn-estado-pedido").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1118,7 +1256,7 @@ async function cargarConfigDeliveryAdmin() {
       el.cfgLongitudCentro.value = String(data.longitud_centro ?? -89.6415);
     }
     if (el.cfgWhatsappContacto && document.activeElement !== el.cfgWhatsappContacto) {
-      el.cfgWhatsappContacto.value = data.whatsapp_contacto || "";
+      el.cfgWhatsappContacto.value = data.whatsapp_contacto || state.menu?.whatsapp_contacto || "";
     }
   } catch (err) {
     mostrarMensaje(el.estadoDeliveryAdmin, traducirMensajeIngles(err.message), true, false);
@@ -1142,15 +1280,19 @@ function capturarGpsComoCentroAdmin() {
         true
       );
     },
-    () => {
+    (err) => {
+      const avisoSeguro =
+        !window.isSecureContext && window.location.hostname !== "localhost"
+          ? " En HTTP sin SSL el navegador bloquea el GPS; al subir a HTTPS en la nube funcionará directo."
+          : "";
       mostrarMensaje(
         el.estadoDeliveryAdmin,
-        "No se pudo obtener la ubicación GPS para el centro.",
+        `No se pudo obtener la ubicación GPS para el centro (${err?.message || "permiso denegado"}).${avisoSeguro}`,
         true,
         true
       );
     },
-    { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
   );
 }
 
@@ -1398,12 +1540,12 @@ async function manejarGuardarPrecio() {
     return;
   }
   const platilloId = Number(el.precioPlatilloId?.value || 0);
-  const parsed = parsearPrecioEstricto(el.nuevoPrecioPlatillo?.value);
+  const parsed = parsearMontoNoNegativo(el.nuevoPrecioPlatillo?.value);
 
   if (!platilloId || !parsed.valido) {
     mostrarMensaje(
       el.estadoPrecio,
-      "Ingresa un precio válido mayor que $0.00 (solo números positivos, sin letras ni negativos).",
+      "Ingresa un precio válido igual o mayor que $0.00 (solo números, sin letras ni negativos).",
       true,
       true
     );
@@ -1436,10 +1578,152 @@ async function manejarGuardarPrecio() {
   }
 }
 
+async function manejarOfertaEspecial(activar) {
+  if (!state.adminToken) {
+    mostrarMensaje(el.estadoOferta, "Sesión no iniciada.", true, true);
+    return;
+  }
+  const platilloId = Number(el.ofertaPlatilloId?.value || 0);
+  const pctRaw = Number(el.ofertaDescuentoPct?.value || 0);
+
+  if (!platilloId) {
+    mostrarMensaje(el.estadoOferta, "Selecciona un platillo.", true, true);
+    return;
+  }
+  if (activar && (!Number.isFinite(pctRaw) || pctRaw <= 0 || pctRaw > 90)) {
+    mostrarMensaje(el.estadoOferta, "Ingresa un porcentaje de descuento entre 1% y 90%.", true, true);
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/admin/platillos/oferta`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Token": state.adminToken,
+      },
+      body: JSON.stringify({
+        platillo_id: platilloId,
+        oferta_activa: activar,
+        descuento_porcentaje: activar ? pctRaw : 0,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(formatearErrorApi(data, res.status));
+    }
+    await cargarMenu();
+    await cargarDatosAdmin(false);
+    const nombrePlato = data.platillo?.nombre || "Platillo";
+    if (activar) {
+      mostrarMensaje(
+        el.estadoOferta,
+        `Oferta especial del día activada en "${nombrePlato}" (-${pctRaw}%): ahora ${formatoDinero(
+          data.platillo?.precio_actual
+        )} (antes ${formatoDinero(data.platillo?.precio_base)}).`,
+        false,
+        true
+      );
+    } else {
+      mostrarMensaje(el.estadoOferta, `Oferta especial retirada de "${nombrePlato}".`, false, true);
+    }
+  } catch (err) {
+    mostrarMensaje(el.estadoOferta, traducirMensajeIngles(err.message), true, true);
+  }
+}
+
+async function manejarCambiarPassword() {
+  if (!state.adminToken) {
+    mostrarMensaje(el.estadoPasswordAdmin, "Sesión no iniciada.", true, true);
+    return;
+  }
+  const actual = String(el.passActualAdmin?.value || "");
+  const nueva = String(el.passNuevaAdmin?.value || "");
+  if (!actual || nueva.length < 6) {
+    mostrarMensaje(
+      el.estadoPasswordAdmin,
+      "Ingresa tu contraseña actual y una nueva contraseña de al menos 6 caracteres.",
+      true,
+      true
+    );
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/admin/seguridad/cambiar-password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Token": state.adminToken,
+      },
+      body: JSON.stringify({
+        password_actual: actual,
+        password_nueva: nueva,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(formatearErrorApi(data, res.status));
+    }
+    state.adminToken = nueva;
+    sessionStorage.setItem("asados_admin_token", nueva);
+    if (el.passActualAdmin) el.passActualAdmin.value = "";
+    if (el.passNuevaAdmin) el.passNuevaAdmin.value = "";
+    mostrarMensaje(el.estadoPasswordAdmin, data.mensaje || "Contraseña actualizada.", false, true);
+  } catch (err) {
+    mostrarMensaje(el.estadoPasswordAdmin, traducirMensajeIngles(err.message), true, true);
+  }
+}
+
+async function manejarResetearSistema() {
+  if (!state.adminToken) {
+    mostrarMensaje(el.estadoResetSistema, "Sesión no iniciada.", true, true);
+    return;
+  }
+  const confirmacionTexto = window.prompt(
+    'Esto borrará todos los pedidos, ventas, movimientos de stock y clientes de prueba, y dejará el stock y los precios en $0.00.\n\nEscribí RESETEAR para confirmar:'
+  );
+  if (confirmacionTexto !== "RESETEAR") {
+    mostrarMensaje(el.estadoResetSistema, "Reseteo cancelado.", false, true);
+    return;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/admin/sistema/resetear`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Token": state.adminToken,
+      },
+      body: JSON.stringify({ confirmacion: "RESETEAR" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(formatearErrorApi(data, res.status));
+    }
+    state.carrito = [];
+    state.ultimoPedido = null;
+    renderCarrito();
+    renderSeguimientoPedido();
+    await cargarMenu();
+    await cargarDatosAdmin(false);
+    mostrarMensaje(el.estadoResetSistema, data.mensaje || "Sistema reseteado desde cero.", false, true);
+  } catch (err) {
+    mostrarMensaje(el.estadoResetSistema, traducirMensajeIngles(err.message), true, true);
+  }
+}
+
+function alternarManualUsuario() {
+  if (!el.manualUsuarioBox) return;
+  const visible = el.manualUsuarioBox.style.display === "block";
+  el.manualUsuarioBox.style.display = visible ? "none" : "block";
+}
+
 function registrarEventos() {
   if (el.btnToggleAdmin) el.btnToggleAdmin.addEventListener("click", abrirFlujoAdmin);
   if (el.btnVolverCliente) el.btnVolverCliente.addEventListener("click", mostrarVistaCliente);
   if (el.adminLoginForm) el.adminLoginForm.addEventListener("submit", manejarLoginAdmin);
+  if (el.btnManualUsuario) el.btnManualUsuario.addEventListener("click", alternarManualUsuario);
   if (el.btnRefrescarAdmin) {
     el.btnRefrescarAdmin.addEventListener("click", () => cargarDatosAdmin(true));
   }
@@ -1450,19 +1734,26 @@ function registrarEventos() {
     el.btnRegistrarVentaPresencial.addEventListener("click", manejarVentaPresencial);
   }
   if (el.btnGuardarPrecio) el.btnGuardarPrecio.addEventListener("click", manejarGuardarPrecio);
+  if (el.btnAplicarOferta) {
+    el.btnAplicarOferta.addEventListener("click", () => manejarOfertaEspecial(true));
+  }
+  if (el.btnQuitarOferta) {
+    el.btnQuitarOferta.addEventListener("click", () => manejarOfertaEspecial(false));
+  }
   if (el.btnGpsCentroAdmin) el.btnGpsCentroAdmin.addEventListener("click", capturarGpsComoCentroAdmin);
   if (el.btnGuardarConfigDelivery) {
     el.btnGuardarConfigDelivery.addEventListener("click", manejarGuardarConfigDelivery);
   }
+  if (el.btnCambiarPassword) el.btnCambiarPassword.addEventListener("click", manejarCambiarPassword);
+  if (el.btnResetearSistema) el.btnResetearSistema.addEventListener("click", manejarResetearSistema);
 
   if (el.precioPlatilloId && el.nuevoPrecioPlatillo) {
     el.precioPlatilloId.addEventListener("change", () => {
       const lista = state.menu?.platillos || [];
       const sel = lista.find((p) => String(p.id) === String(el.precioPlatilloId.value));
       if (sel) {
-        el.nuevoPrecioPlatillo.value = tienePrecioValido(sel)
-          ? Number(sel.precio_actual).toFixed(2)
-          : "";
+        const base = Number(sel.precio_base ?? sel.precio_actual ?? 0);
+        el.nuevoPrecioPlatillo.value = base > 0 ? base.toFixed(2) : "0.00";
       }
     });
   }

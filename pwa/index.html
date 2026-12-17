@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#240826" />
   <title>Asados Guardado</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css?v=11" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
   <style>
     .toast-aviso {
       position: fixed;
@@ -34,12 +34,43 @@
     .bloque-separador {
       border: 0;
       border-top: 1px solid rgba(255, 255, 255, 0.16);
-      margin: 1.15rem 0;
+      margin: 0.95rem 0;
     }
-    .subtitulo-bloque {
-      margin: 0 0 0.65rem 0;
+    details.bloque-admin {
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 0.65rem 0.85rem;
+      margin-bottom: 0.75rem;
+      background: rgba(255, 255, 255, 0.02);
+    }
+    details.bloque-admin > summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       font-size: 1rem;
+      font-weight: 600;
       color: #ffffff;
+      user-select: none;
+    }
+    details.bloque-admin > summary::-webkit-details-marker {
+      display: none;
+    }
+    details.bloque-admin > summary::after {
+      content: "Desplegar";
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--celeste, #4dd0e1);
+      border: 1px solid rgba(77, 208, 225, 0.4);
+      border-radius: 999px;
+      padding: 0.15rem 0.55rem;
+    }
+    details.bloque-admin[open] > summary::after {
+      content: "Ocultar";
+    }
+    .contenido-bloque-admin {
+      margin-top: 0.75rem;
     }
   </style>
 </head>
@@ -136,12 +167,12 @@
       <h2 class="section-title" style="margin-top: 0;">Acceso Administrador</h2>
       <form id="admin-login-form" class="form-grid">
         <div class="field">
-          <label for="admin_usuario">Usuario o clave de acceso</label>
+          <label for="admin_usuario">Usuario administrador</label>
           <input id="admin_usuario" type="text" autocomplete="username" placeholder="admin" required />
         </div>
         <div class="field">
-          <label for="admin_token">Contraseña / Token</label>
-          <input id="admin_token" type="password" autocomplete="current-password" placeholder="Contraseña o token admin" required />
+          <label for="admin_token">Contraseña de administrador</label>
+          <input id="admin_token" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña" required />
         </div>
         <div style="display: flex; align-items: end; gap: 0.5rem;">
           <button class="btn btn-fucsia" type="submit" style="flex: 1;">Iniciar sesión</button>
@@ -155,141 +186,217 @@
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
         <h2 class="section-title" style="margin: 0;">Control operativo (Admin)</h2>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button id="btn-manual-usuario" class="btn btn-celeste" type="button">Manual de usuario</button>
           <button id="btn-refrescar-admin" class="btn btn-morado" type="button">Actualizar datos</button>
           <button id="btn-cerrar-admin" class="btn btn-morado" type="button">Cerrar sesión</button>
         </div>
       </div>
       <div id="estado-refresco-admin" class="msg-estado aviso-inline" style="display: none;"></div>
 
+      <div id="manual-usuario-box" class="manual-box" style="display: none;">
+        <h4>Manual rápido de la administradora</h4>
+        <ul>
+          <li><strong>1. Turno activo:</strong> Cambiá entre <em>almuerzo</em> y <em>cena</em>. Al cambiar turno, las porciones disponibles vuelven a 0 para cargar la nueva tanda.</li>
+          <li><strong>2. Porciones de platillos:</strong> Agregá o ajustá porciones cocinadas en cada tanda.</li>
+          <li><strong>3. Venta presencial:</strong> Registrá ventas directas en mesa o mostrador; suman al reporte y descuentan porciones automáticamente.</li>
+          <li><strong>4. Precio y Oferta especial del día:</strong> Definí precios base y, si necesitás mover un platillo, activá la <em>Oferta especial del día</em> con porcentaje de descuento.</li>
+          <li><strong>5. Zona a domicilio y WhatsApp:</strong> Configurá tarifa, radio en metros, centro GPS y número de WhatsApp destino de la administración.</li>
+          <li><strong>6. Seguridad y Resetear sistema:</strong> Cambiá tu contraseña cuando querás; al terminar pruebas y antes de iniciar formalmente, usá <em>Resetear sistema</em>.</li>
+        </ul>
+      </div>
+
       <div id="admin-notificaciones" class="msg-estado" style="display: none; margin-top: 0.85rem;"></div>
 
-      <hr class="bloque-separador" />
-      <h3 class="subtitulo-bloque">1. Turno activo</h3>
-      <div class="form-grid">
-        <div class="field">
-          <label for="nuevo_turno">Cambiar turno (reinicia porciones de platillos a 0)</label>
-          <select id="nuevo_turno">
-            <option value="almuerzo">almuerzo</option>
-            <option value="cena">cena</option>
-          </select>
-        </div>
-        <div style="display: flex; align-items: end;">
-          <button id="btn-guardar-turno" class="btn btn-morado" type="button" style="width: 100%;">Aplicar turno</button>
-        </div>
-      </div>
-      <div id="estado-turno" class="msg-estado aviso-inline" style="display: none;"></div>
+      <div style="margin-top: 0.9rem;">
+        <details class="bloque-admin">
+          <summary>1. Turno activo</summary>
+          <div class="contenido-bloque-admin">
+            <div class="form-grid">
+              <div class="field">
+                <label for="nuevo_turno">Cambiar turno (reinicia porciones de platillos a 0)</label>
+                <select id="nuevo_turno">
+                  <option value="almuerzo">almuerzo</option>
+                  <option value="cena">cena</option>
+                </select>
+              </div>
+              <div style="display: flex; align-items: end;">
+                <button id="btn-guardar-turno" class="btn btn-morado" type="button" style="width: 100%;">Aplicar turno</button>
+              </div>
+            </div>
+            <div id="estado-turno" class="msg-estado aviso-inline" style="display: none;"></div>
+          </div>
+        </details>
 
-      <hr class="bloque-separador" />
-      <h3 class="subtitulo-bloque">2. Porciones de platillos (tandas y ajustes)</h3>
-      <div class="form-grid">
-        <div class="field">
-          <label for="stock_platillo_id">Platillo</label>
-          <select id="stock_platillo_id"></select>
-        </div>
-        <div class="field">
-          <label for="stock_turno">Turno</label>
-          <select id="stock_turno">
-            <option value="almuerzo">almuerzo</option>
-            <option value="cena">cena</option>
-            <option value="reabastecimiento">reabastecimiento</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="stock_modo">Acción</label>
-          <select id="stock_modo">
-            <option value="sumar">Agregar tanda cocinada (+)</option>
-            <option value="restar">Restar porciones manualmente (-)</option>
-            <option value="exacto">Dejar cantidad exacta</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="stock_cantidad">Cantidad de porciones</label>
-          <input id="stock_cantidad" type="number" min="0" value="1" />
-        </div>
-        <div class="field">
-          <label for="stock_nota">Motivo o nota (opcional)</label>
-          <input id="stock_nota" type="text" placeholder="Ej. Tanda de cena / ajuste de cocina" />
-        </div>
-        <div style="display: flex; align-items: end;">
-          <button id="btn-registrar-tanda" class="btn btn-celeste" type="button" style="width: 100%;">Guardar porciones de platillo</button>
-        </div>
-      </div>
-      <div id="estado-stock" class="msg-estado aviso-inline" style="display: none;"></div>
+        <details class="bloque-admin">
+          <summary>2. Porciones de platillos (tandas y ajustes)</summary>
+          <div class="contenido-bloque-admin">
+            <div class="form-grid">
+              <div class="field">
+                <label for="stock_platillo_id">Platillo</label>
+                <select id="stock_platillo_id"></select>
+              </div>
+              <div class="field">
+                <label for="stock_turno">Turno</label>
+                <select id="stock_turno">
+                  <option value="almuerzo">almuerzo</option>
+                  <option value="cena">cena</option>
+                  <option value="reabastecimiento">reabastecimiento</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="stock_modo">Acción</label>
+                <select id="stock_modo">
+                  <option value="sumar">Agregar tanda cocinada (+)</option>
+                  <option value="restar">Restar porciones manualmente (-)</option>
+                  <option value="exacto">Dejar cantidad exacta</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="stock_cantidad">Cantidad de porciones</label>
+                <input id="stock_cantidad" type="number" min="0" value="1" />
+              </div>
+              <div class="field">
+                <label for="stock_nota">Motivo o nota (opcional)</label>
+                <input id="stock_nota" type="text" placeholder="Ej. Tanda de cena / ajuste de cocina" />
+              </div>
+              <div style="display: flex; align-items: end;">
+                <button id="btn-registrar-tanda" class="btn btn-celeste" type="button" style="width: 100%;">Guardar porciones de platillo</button>
+              </div>
+            </div>
+            <div id="estado-stock" class="msg-estado aviso-inline" style="display: none;"></div>
+          </div>
+        </details>
 
-      <hr class="bloque-separador" />
-      <h3 class="subtitulo-bloque">3. Venta presencial (suma a ventas y resta porciones)</h3>
-      <div class="form-grid">
-        <div class="field">
-          <label for="venta_presencial_platillo">Platillo vendido en el local</label>
-          <select id="venta_presencial_platillo"></select>
-        </div>
-        <div class="field">
-          <label for="venta_presencial_cantidad">Porciones vendidas</label>
-          <input id="venta_presencial_cantidad" type="number" min="1" value="1" />
-        </div>
-        <div class="field">
-          <label for="venta_presencial_nota">Nota (opcional)</label>
-          <input id="venta_presencial_nota" type="text" placeholder="Ej. Venta en mesa / mostrador" />
-        </div>
-        <div style="display: flex; align-items: end;">
-          <button id="btn-registrar-venta-presencial" class="btn btn-fucsia" type="button" style="width: 100%;">Registrar venta presencial</button>
-        </div>
-      </div>
-      <div id="estado-venta-presencial" class="msg-estado aviso-inline" style="display: none;"></div>
+        <details class="bloque-admin">
+          <summary>3. Venta presencial</summary>
+          <div class="contenido-bloque-admin">
+            <div class="form-grid">
+              <div class="field">
+                <label for="venta_presencial_platillo">Platillo vendido en el local</label>
+                <select id="venta_presencial_platillo"></select>
+              </div>
+              <div class="field">
+                <label for="venta_presencial_cantidad">Porciones vendidas</label>
+                <input id="venta_presencial_cantidad" type="number" min="1" value="1" />
+              </div>
+              <div class="field">
+                <label for="venta_presencial_nota">Nota (opcional)</label>
+                <input id="venta_presencial_nota" type="text" placeholder="Ej. Venta en mesa / mostrador" />
+              </div>
+              <div style="display: flex; align-items: end;">
+                <button id="btn-registrar-venta-presencial" class="btn btn-fucsia" type="button" style="width: 100%;">Registrar venta presencial</button>
+              </div>
+            </div>
+            <div id="estado-venta-presencial" class="msg-estado aviso-inline" style="display: none;"></div>
+          </div>
+        </details>
 
-      <hr class="bloque-separador" />
-      <h3 class="subtitulo-bloque">4. Precio de platillo (debe ser mayor a $0.00)</h3>
-      <div class="form-grid">
-        <div class="field">
-          <label for="precio_platillo_id">Platillo</label>
-          <select id="precio_platillo_id"></select>
-        </div>
-        <div class="field">
-          <label for="nuevo_precio_platillo">Precio ($)</label>
-          <input id="nuevo_precio_platillo" type="text" inputmode="decimal" placeholder="Ej. 6.50" />
-        </div>
-        <div style="display: flex; align-items: end;">
-          <button id="btn-guardar-precio" class="btn btn-morado" type="button" style="width: 100%;">Guardar precio</button>
-        </div>
-      </div>
-      <div id="estado-precio" class="msg-estado aviso-inline" style="display: none;"></div>
+        <details class="bloque-admin">
+          <summary>4. Precio y Oferta especial del día</summary>
+          <div class="contenido-bloque-admin">
+            <div class="form-grid">
+              <div class="field">
+                <label for="precio_platillo_id">Platillo</label>
+                <select id="precio_platillo_id"></select>
+              </div>
+              <div class="field">
+                <label for="nuevo_precio_platillo">Precio base ($)</label>
+                <input id="nuevo_precio_platillo" type="text" inputmode="decimal" placeholder="Ej. 6.50" />
+              </div>
+              <div style="display: flex; align-items: end;">
+                <button id="btn-guardar-precio" class="btn btn-morado" type="button" style="width: 100%;">Guardar precio</button>
+              </div>
+            </div>
+            <div id="estado-precio" class="msg-estado aviso-inline" style="display: none;"></div>
 
-      <hr class="bloque-separador" />
-      <h3 class="subtitulo-bloque">5. Zona a domicilio (Ciudad Real, San Sebastián Salitrillo)</h3>
-      <div class="form-grid">
-        <div class="field">
-          <label for="cfg_delivery_habilitado">Envío a domicilio</label>
-          <select id="cfg_delivery_habilitado">
-            <option value="true">Habilitado</option>
-            <option value="false">Deshabilitado</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="cfg_precio_delivery">Tarifa de envío ($)</label>
-          <input id="cfg_precio_delivery" type="text" inputmode="decimal" placeholder="Ej. 1.50" />
-        </div>
-        <div class="field">
-          <label for="cfg_radio_metros">Radio permitido (metros)</label>
-          <input id="cfg_radio_metros" type="number" min="50" max="50000" step="50" value="1500" />
-        </div>
-        <div class="field">
-          <label for="cfg_latitud_centro">Latitud centro</label>
-          <input id="cfg_latitud_centro" type="text" inputmode="decimal" value="13.9929" />
-        </div>
-        <div class="field">
-          <label for="cfg_longitud_centro">Longitud centro</label>
-          <input id="cfg_longitud_centro" type="text" inputmode="decimal" value="-89.6415" />
-        </div>
-        <div class="field">
-          <label for="cfg_whatsapp_contacto">WhatsApp destino (opcional)</label>
-          <input id="cfg_whatsapp_contacto" type="tel" placeholder="Ej. 50370000000" />
-        </div>
+            <hr class="bloque-separador" />
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="oferta_platillo_id">Platillo en oferta</label>
+                <select id="oferta_platillo_id"></select>
+              </div>
+              <div class="field">
+                <label for="oferta_descuento_pct">Descuento (%)</label>
+                <input id="oferta_descuento_pct" type="number" min="0" max="90" step="1" value="15" />
+              </div>
+              <div style="display: flex; align-items: end; gap: 0.5rem;">
+                <button id="btn-aplicar-oferta" class="btn btn-fucsia" type="button" style="flex: 1;">Oferta especial del día</button>
+                <button id="btn-quitar-oferta" class="btn btn-morado" type="button">Quitar oferta</button>
+              </div>
+            </div>
+            <div id="estado-oferta" class="msg-estado aviso-inline" style="display: none;"></div>
+          </div>
+        </details>
+
+        <details class="bloque-admin">
+          <summary>5. Zona a domicilio (Ciudad Real, San Sebastián Salitrillo)</summary>
+          <div class="contenido-bloque-admin">
+            <div class="form-grid">
+              <div class="field">
+                <label for="cfg_delivery_habilitado">Envío a domicilio</label>
+                <select id="cfg_delivery_habilitado">
+                  <option value="true">Habilitado</option>
+                  <option value="false">Deshabilitado</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfg_precio_delivery">Tarifa de envío ($)</label>
+                <input id="cfg_precio_delivery" type="text" inputmode="decimal" placeholder="Ej. 1.50" />
+              </div>
+              <div class="field">
+                <label for="cfg_radio_metros">Radio permitido (metros)</label>
+                <input id="cfg_radio_metros" type="number" min="50" max="50000" step="50" value="1500" />
+              </div>
+              <div class="field">
+                <label for="cfg_latitud_centro">Latitud centro</label>
+                <input id="cfg_latitud_centro" type="text" inputmode="decimal" value="13.9929" />
+              </div>
+              <div class="field">
+                <label for="cfg_longitud_centro">Longitud centro</label>
+                <input id="cfg_longitud_centro" type="text" inputmode="decimal" value="-89.6415" />
+              </div>
+              <div class="field">
+                <label for="cfg_whatsapp_contacto">WhatsApp destino (administración)</label>
+                <input id="cfg_whatsapp_contacto" type="tel" placeholder="Ej. 50370000000" />
+              </div>
+            </div>
+            <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
+              <button id="btn-gps-centro-admin" class="btn btn-celeste" type="button">Usar mi ubicación como centro</button>
+              <button id="btn-guardar-config-delivery" class="btn btn-morado" type="button">Guardar zona de domicilio</button>
+            </div>
+            <div id="estado-delivery-admin" class="msg-estado aviso-inline" style="display: none;"></div>
+          </div>
+        </details>
+
+        <details class="bloque-admin">
+          <summary>6. Seguridad y Resetear sistema</summary>
+          <div class="contenido-bloque-admin">
+            <div class="form-grid">
+              <div class="field">
+                <label for="pass_actual_admin">Contraseña actual</label>
+                <input id="pass_actual_admin" type="password" autocomplete="current-password" placeholder="Contraseña actual" />
+              </div>
+              <div class="field">
+                <label for="pass_nueva_admin">Nueva contraseña (mín. 6 caracteres)</label>
+                <input id="pass_nueva_admin" type="password" autocomplete="new-password" placeholder="Nueva contraseña" />
+              </div>
+              <div style="display: flex; align-items: end;">
+                <button id="btn-cambiar-password" class="btn btn-celeste" type="button" style="width: 100%;">Cambiar contraseña</button>
+              </div>
+            </div>
+            <div id="estado-password-admin" class="msg-estado aviso-inline" style="display: none;"></div>
+
+            <div style="margin-top: 0.95rem; padding: 0.8rem; border: 1px solid #ff1744; border-radius: 10px; background: rgba(92, 9, 28, 0.28);">
+              <div class="card-meta" style="margin-bottom: 0.6rem;">
+                <div><strong>Resetear sistema desde cero:</strong> Borra pedidos, ventas presenciales, movimientos de stock y clientes de prueba, y deja stock y precios en $0.00 para iniciar formalmente.</div>
+              </div>
+              <button id="btn-resetear-sistema" class="btn btn-peligro" type="button">Resetear sistema</button>
+              <div id="estado-reset-sistema" class="msg-estado aviso-inline" style="display: none;"></div>
+            </div>
+          </div>
+        </details>
       </div>
-      <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
-        <button id="btn-gps-centro-admin" class="btn btn-celeste" type="button">Usar mi ubicación como centro</button>
-        <button id="btn-guardar-config-delivery" class="btn btn-morado" type="button">Guardar zona de domicilio</button>
-      </div>
-      <div id="estado-delivery-admin" class="msg-estado aviso-inline" style="display: none;"></div>
 
       <hr class="bloque-separador" />
       <div style="margin-top: 1rem;">
@@ -323,6 +430,6 @@
     </section>
   </main>
 
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=13"></script>
 </body>
 </html>

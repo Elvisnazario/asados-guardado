@@ -1,6 +1,9 @@
 from datetime import date, datetime, time, timedelta, timezone
+import hashlib
+import hmac
 import math
 import os
+import secrets
 from typing import Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -10,17 +13,26 @@ from pydantic import BaseModel, Field
 
 from .db import calcular_distancia_metros, get_connection
 
-app = FastAPI(title="Asados Guardado API", version="1.7.0")
+app = FastAPI(title="Asados Guardado API", version="1.8.1")
 
-cors_origins = [
+env_cors_origins = [
     origin.strip()
-    for origin in os.getenv("CORS_ORIGINS", "*").split(",")
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
     if origin.strip()
 ]
 
+default_local_origins = [
+    "http://192.168.1.21:5500",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+]
+
+cors_origins = env_cors_origins or default_local_origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins or ["*"],
+    allow_origins=cors_origins,
+    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+):5500$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -47,6 +59,100 @@ def es_precio_valido(valor: Optional[float]) -> bool:
     return math.isfinite(num) and num > 0
 
 
+def calcular_precio_con_oferta(precio_base: float, descuento_pct: float) -> float:
+    base = round(float(precio_base), 2)
+    pct = max(0.0, min(95.0, float(descuento_pct or 0.0)))
+    if pct <= 0 or base <= 0:
+        return base
+    final = round(base * (1.0 - (pct / 100.0)), 2)
+    return max(0.01, final)
+
+
+def generar_hash_password(password: str, iteraciones: int = 260_000) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iteraciones)
+    return f"pbkdf2_sha256${iteraciones}${salt}${dk.hex()}"
+
+
+def verificar_hash_password(password: str, almacenado: Optional[str]) -> bool:
+    if not password or not almacenado:
+        return False
+    partes = almacenado.split("$")
+    if len(partes) != 4 or partes[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iteraciones = int(partes[1])
+        salt = partes[2]
+        esperado_hex = partes[3]
+    except ValueError:
+        return False
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iteraciones)
+    return hmac.compare_digest(dk.hex(), esperado_hex)
+
+
+def asegurar_esquema_actualizado(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ventas_presenciales (
+            id SERIAL PRIMARY KEY,
+            platillo_id INTEGER NOT NULL REFERENCES platillos(id) ON DELETE RESTRICT,
+            turno VARCHAR(20) NOT NULL DEFAULT 'almuerzo',
+            cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+            precio_unitario NUMERIC(8,2) NOT NULL CHECK (precio_unitario > 0),
+            total_venta NUMERIC(8,2) NOT NULL CHECK (total_venta > 0),
+            nota VARCHAR(150),
+            creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """
+    )
+
+    cur.execute(
+        """
+        ALTER TABLE platillos
+        ADD COLUMN IF NOT EXISTS oferta_activa BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS descuento_porcentaje NUMERIC(5,2) NOT NULL DEFAULT 0;
+        """
+    )
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS admin_seguridad (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            password_hash TEXT NOT NULL,
+            actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """
+    )
+
+    cur.execute("SELECT id FROM admin_seguridad WHERE id = 1;")
+    if not cur.fetchone():
+        semilla_inicial = os.getenv("ADMIN_TOKEN") or secrets.token_urlsafe(24)
+        hash_inicial = generar_hash_password(semilla_inicial)
+        cur.execute(
+            """
+            INSERT INTO admin_seguridad (id, password_hash, actualizado_en)
+            VALUES (1, %s, NOW())
+            ON CONFLICT (id) DO NOTHING;
+            """,
+            (hash_inicial,),
+        )
+
+
+def verificar_admin(x_admin_token: Optional[str] = Header(default=None)):
+    if not x_admin_token:
+        raise HTTPException(status_code=401, detail="No autorizado")
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
+            cur.execute("SELECT password_hash FROM admin_seguridad WHERE id = 1;")
+            fila = cur.fetchone()
+        conn.commit()
+
+    if not fila or not verificar_hash_password(x_admin_token, fila["password_hash"]):
+        raise HTTPException(status_code=401, detail="Credenciales de administrador inválidas")
+
+
 class TurnoPayload(BaseModel):
     turno_actual: Literal["almuerzo", "cena"]
 
@@ -67,7 +173,22 @@ class VentaPresencialPayload(BaseModel):
 
 
 class ActualizarPrecioPayload(BaseModel):
-    precio_actual: float = Field(..., gt=0)
+    precio_actual: float = Field(..., ge=0)
+
+
+class OfertaEspecialPayload(BaseModel):
+    platillo_id: int = Field(..., gt=0)
+    oferta_activa: bool
+    descuento_porcentaje: float = Field(default=0, ge=0, le=90)
+
+
+class CambiarPasswordAdminPayload(BaseModel):
+    password_actual: str = Field(..., min_length=1, max_length=200)
+    password_nueva: str = Field(..., min_length=6, max_length=200)
+
+
+class ResetearSistemaPayload(BaseModel):
+    confirmacion: Literal["RESETEAR"]
 
 
 class ConfiguracionDeliveryPayload(BaseModel):
@@ -108,29 +229,6 @@ class CrearPedidoPayload(BaseModel):
     latitud_entrega: Optional[float] = Field(default=None, ge=-90, le=90)
     longitud_entrega: Optional[float] = Field(default=None, ge=-180, le=180)
     items: list[ItemPedidoPayload] = Field(..., min_length=1)
-
-
-def verificar_admin(x_admin_token: Optional[str] = Header(default=None)):
-    expected = os.getenv("ADMIN_TOKEN", "cambia_este_token_secreto")
-    if not x_admin_token or x_admin_token != expected:
-        raise HTTPException(status_code=401, detail="No autorizado")
-
-
-def asegurar_tabla_ventas_presenciales(cur):
-    cur.execute(
-        """
-        CREATE TABLE IF NOT EXISTS ventas_presenciales (
-            id SERIAL PRIMARY KEY,
-            platillo_id INTEGER NOT NULL REFERENCES platillos(id) ON DELETE RESTRICT,
-            turno VARCHAR(20) NOT NULL DEFAULT 'almuerzo',
-            cantidad INTEGER NOT NULL CHECK (cantidad > 0),
-            precio_unitario NUMERIC(8,2) NOT NULL CHECK (precio_unitario > 0),
-            total_venta NUMERIC(8,2) NOT NULL CHECK (total_venta > 0),
-            nota VARCHAR(150),
-            creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        """
-    )
 
 
 def resolver_rango_periodo(periodo: str, fecha_str: Optional[str]) -> tuple[datetime, datetime, str, str]:
@@ -189,6 +287,82 @@ def health():
 def verificar_sesion_admin(x_admin_token: Optional[str] = Header(default=None)):
     verificar_admin(x_admin_token)
     return {"autenticado": True}
+
+
+@app.post("/admin/seguridad/cambiar-password")
+def cambiar_password_admin(
+    payload: CambiarPasswordAdminPayload,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    if payload.password_nueva.strip() != payload.password_nueva or len(payload.password_nueva) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="La nueva contraseña debe tener al menos 6 caracteres y no comenzar ni terminar con espacios.",
+        )
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
+            cur.execute("SELECT password_hash FROM admin_seguridad WHERE id = 1 FOR UPDATE;")
+            fila = cur.fetchone()
+            if not fila or not verificar_hash_password(payload.password_actual, fila["password_hash"]):
+                raise HTTPException(status_code=401, detail="La contraseña actual no es correcta.")
+
+            nuevo_hash = generar_hash_password(payload.password_nueva)
+            cur.execute(
+                """
+                UPDATE admin_seguridad
+                SET password_hash = %s, actualizado_en = NOW()
+                WHERE id = 1;
+                """,
+                (nuevo_hash,),
+            )
+        conn.commit()
+
+    return {"actualizada": True, "mensaje": "Contraseña actualizada de forma segura."}
+
+
+@app.post("/admin/sistema/resetear")
+def resetear_sistema_admin(
+    payload: ResetearSistemaPayload,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    if payload.confirmacion != "RESETEAR":
+        raise HTTPException(status_code=400, detail="Confirmación inválida para resetear.")
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
+            cur.execute(
+                """
+                TRUNCATE TABLE
+                    eventos_pedido,
+                    detalle_pedidos,
+                    pedidos,
+                    clientes,
+                    movimientos_stock,
+                    ventas_presenciales
+                RESTART IDENTITY CASCADE;
+                """
+            )
+            cur.execute(
+                """
+                UPDATE platillos
+                SET precio_actual = 0,
+                    stock_disponible = 0,
+                    oferta_activa = FALSE,
+                    descuento_porcentaje = 0,
+                    actualizado_en = NOW();
+                """
+            )
+        conn.commit()
+
+    return {
+        "reseteado": True,
+        "mensaje": "Sistema reiniciado desde cero: registros de prueba eliminados, stock en 0 y precios en $0.00.",
+    }
 
 
 @app.get("/admin/configuracion-delivery")
@@ -278,6 +452,7 @@ def actualizar_configuracion_delivery(
 def obtener_menu():
     with get_connection() as conn:
         with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
             cur.execute("SELECT * FROM configuracion_operativa WHERE id = 1;")
             config = cur.fetchone()
             if not config:
@@ -290,7 +465,8 @@ def obtener_menu():
                     id, nombre,
                     CASE WHEN %s = 'cena' THEN guarnicion_cena ELSE guarnicion_almuerzo END AS guarnicion_actual,
                     cantidad_tortillas, incluye_queso_toreado, precio_actual,
-                    stock_disponible, activo_en_menu, imagen_url
+                    stock_disponible, activo_en_menu, imagen_url,
+                    oferta_activa, descuento_porcentaje
                 FROM platillos
                 WHERE activo_en_menu = TRUE
                 ORDER BY id;
@@ -298,15 +474,26 @@ def obtener_menu():
                 (turno,),
             )
             platillos = cur.fetchall()
+        conn.commit()
 
     platillos_procesados = []
     for p in platillos:
-        precio_ok = es_precio_valido(p.get("precio_actual"))
+        precio_base = float(p["precio_actual"]) if p.get("precio_actual") is not None else 0.0
+        precio_ok = es_precio_valido(precio_base)
+        oferta_activa = bool(p.get("oferta_activa")) and precio_ok
+        descuento_pct = round(float(p.get("descuento_porcentaje") or 0.0), 2) if oferta_activa else 0.0
+        precio_efectivo = (
+            calcular_precio_con_oferta(precio_base, descuento_pct) if oferta_activa else precio_base
+        )
         stock_real = int(p.get("stock_disponible") or 0) if precio_ok else 0
+
         platillos_procesados.append(
             {
                 **p,
-                "precio_actual": float(p["precio_actual"]) if p.get("precio_actual") is not None else 0.0,
+                "precio_base": precio_base,
+                "precio_actual": precio_efectivo,
+                "oferta_activa": oferta_activa,
+                "descuento_porcentaje": descuento_pct,
                 "precio_valido": precio_ok,
                 "stock_disponible": stock_real,
             }
@@ -331,6 +518,7 @@ def cambiar_turno(
     verificar_admin(x_admin_token)
     with get_connection() as conn:
         with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
             cur.execute(
                 """
                 UPDATE configuracion_operativa
@@ -345,7 +533,10 @@ def cambiar_turno(
             cur.execute(
                 """
                 UPDATE platillos
-                SET stock_disponible = 0, actualizado_en = NOW();
+                SET stock_disponible = 0,
+                    oferta_activa = FALSE,
+                    descuento_porcentaje = 0,
+                    actualizado_en = NOW();
                 """
             )
             platillos_reiniciados = cur.rowcount
@@ -424,14 +615,14 @@ def registrar_venta_presencial(
     verificar_admin(x_admin_token)
     with get_connection() as conn:
         with conn.cursor() as cur:
-            asegurar_tabla_ventas_presenciales(cur)
+            asegurar_esquema_actualizado(cur)
             cur.execute("SELECT turno_actual FROM configuracion_operativa WHERE id = 1;")
             cfg = cur.fetchone()
             turno_actual = payload.turno or (cfg["turno_actual"] if cfg else "almuerzo")
 
             cur.execute(
                 """
-                SELECT id, nombre, precio_actual, stock_disponible
+                SELECT id, nombre, precio_actual, stock_disponible, oferta_activa, descuento_porcentaje
                 FROM platillos
                 WHERE id = %s
                 FOR UPDATE;
@@ -455,7 +646,12 @@ def registrar_venta_presencial(
                 )
 
             nuevo_stock = plato["stock_disponible"] - payload.cantidad
-            precio_unit = float(plato["precio_actual"])
+            precio_base = float(plato["precio_actual"])
+            precio_unit = (
+                calcular_precio_con_oferta(precio_base, float(plato.get("descuento_porcentaje") or 0))
+                if plato.get("oferta_activa")
+                else round(precio_base, 2)
+            )
             total_venta = round(precio_unit * payload.cantidad, 2)
             nota_final = (payload.nota or "").strip() or "Venta presencial en comedor"
 
@@ -505,35 +701,91 @@ def actualizar_precio_platillo(
     x_admin_token: Optional[str] = Header(default=None),
 ):
     verificar_admin(x_admin_token)
-    if not es_precio_valido(payload.precio_actual):
+    if payload.precio_actual is None or not math.isfinite(float(payload.precio_actual)) or float(payload.precio_actual) < 0:
         raise HTTPException(
             status_code=400,
-            detail="El precio debe ser un número válido mayor que $0.00.",
+            detail="El precio debe ser un número válido igual o mayor que $0.00.",
         )
 
     precio_redondeado = round(float(payload.precio_actual), 2)
-    if precio_redondeado <= 0:
-        raise HTTPException(
-            status_code=400,
-            detail="El precio debe ser mayor que $0.00.",
-        )
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
             cur.execute(
                 """
                 UPDATE platillos
-                SET precio_actual = %s, actualizado_en = NOW()
+                SET precio_actual = %s,
+                    oferta_activa = CASE WHEN %s <= 0 THEN FALSE ELSE oferta_activa END,
+                    descuento_porcentaje = CASE WHEN %s <= 0 THEN 0 ELSE descuento_porcentaje END,
+                    actualizado_en = NOW()
                 WHERE id = %s
-                RETURNING id, nombre, precio_actual, stock_disponible;
+                RETURNING id, nombre, precio_actual, stock_disponible, oferta_activa, descuento_porcentaje;
                 """,
-                (precio_redondeado, platillo_id),
+                (precio_redondeado, precio_redondeado, precio_redondeado, platillo_id),
             )
             plato = cur.fetchone()
             if not plato:
                 raise HTTPException(status_code=404, detail="Platillo no encontrado")
         conn.commit()
     return {"platillo": plato}
+
+
+@app.patch("/admin/platillos/oferta")
+def actualizar_oferta_especial(
+    payload: OfertaEspecialPayload,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verificar_admin(x_admin_token)
+    pct = round(float(payload.descuento_porcentaje or 0.0), 2)
+    if payload.oferta_activa and (pct <= 0 or pct > 90):
+        raise HTTPException(
+            status_code=400,
+            detail="Indica un porcentaje de descuento entre 1% y 90% para activar la oferta especial.",
+        )
+
+    activa_final = bool(payload.oferta_activa) and pct > 0
+    pct_final = pct if activa_final else 0.0
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
+            cur.execute(
+                "SELECT id, nombre, precio_actual FROM platillos WHERE id = %s FOR UPDATE;",
+                (payload.platillo_id,),
+            )
+            plato = cur.fetchone()
+            if not plato:
+                raise HTTPException(status_code=404, detail="Platillo no encontrado")
+            if activa_final and not es_precio_valido(plato.get("precio_actual")):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"'{plato['nombre']}' necesita un precio base mayor a $0.00 para aplicar oferta.",
+                )
+
+            cur.execute(
+                """
+                UPDATE platillos
+                SET oferta_activa = %s,
+                    descuento_porcentaje = %s,
+                    actualizado_en = NOW()
+                WHERE id = %s
+                RETURNING id, nombre, precio_actual, oferta_activa, descuento_porcentaje;
+                """,
+                (activa_final, pct_final, payload.platillo_id),
+            )
+            actualizado = cur.fetchone()
+        conn.commit()
+
+    precio_base = float(actualizado["precio_actual"] or 0.0)
+    precio_oferta = calcular_precio_con_oferta(precio_base, pct_final) if activa_final else precio_base
+    return {
+        "platillo": {
+            **actualizado,
+            "precio_base": precio_base,
+            "precio_actual": precio_oferta,
+        }
+    }
 
 
 @app.get("/admin/pedidos")
@@ -718,7 +970,7 @@ def reporte_ventas_admin(
 
     with get_connection() as conn:
         with conn.cursor() as cur:
-            asegurar_tabla_ventas_presenciales(cur)
+            asegurar_esquema_actualizado(cur)
             cur.execute(
                 """
                 SELECT
@@ -780,11 +1032,11 @@ def reporte_ventas_admin(
                 (inicio_utc, fin_utc, inicio_utc, fin_utc),
             )
             por_platillo = cur.fetchall()
+        conn.commit()
 
-    ventas_periodo = round(
-        float(resumen_pedidos["ventas_pedidos"] or 0) + float(resumen_presencial["ventas_presenciales"] or 0),
-        2,
-    )
+    ventas_pedidos = round(float(resumen_pedidos["ventas_pedidos"] or 0), 2)
+    ventas_presenciales = round(float(resumen_presencial["ventas_presenciales"] or 0), 2)
+    ventas_periodo = round(ventas_pedidos + ventas_presenciales, 2)
 
     return {
         "periodo": periodo,
@@ -794,8 +1046,9 @@ def reporte_ventas_admin(
         "pedidos_finalizados": int(resumen_pedidos["pedidos_finalizados"] or 0),
         "pedidos_pendientes": int(resumen_pedidos["pedidos_pendientes"] or 0),
         "pedidos_cancelados": int(resumen_pedidos["pedidos_cancelados"] or 0),
+        "ventas_pedidos": ventas_pedidos,
+        "ventas_presenciales": ventas_presenciales,
         "ventas_periodo": ventas_periodo,
-        "ventas_presenciales": float(resumen_presencial["ventas_presenciales"] or 0),
         "por_platillo": [
             {
                 "platillo_id": row["platillo_id"],
@@ -815,6 +1068,7 @@ def crear_pedido(payload: CrearPedidoPayload):
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            asegurar_esquema_actualizado(cur)
             cur.execute("SELECT * FROM configuracion_operativa WHERE id = 1;")
             config = cur.fetchone()
             if not config:
@@ -853,7 +1107,7 @@ def crear_pedido(payload: CrearPedidoPayload):
                 cur.execute(
                     """
                     SELECT id, nombre, precio_actual, stock_disponible, activo_en_menu,
-                           guarnicion_almuerzo, guarnicion_cena
+                           guarnicion_almuerzo, guarnicion_cena, oferta_activa, descuento_porcentaje
                     FROM platillos
                     WHERE id = %s
                     FOR UPDATE;
@@ -881,7 +1135,12 @@ def crear_pedido(payload: CrearPedidoPayload):
                     "UPDATE platillos SET stock_disponible = %s, actualizado_en = NOW() WHERE id = %s;",
                     (plato["stock_disponible"] - item.cantidad, plato["id"]),
                 )
-                precio_unit = round(float(plato["precio_actual"]), 2)
+                precio_base = float(plato["precio_actual"])
+                precio_unit = (
+                    calcular_precio_con_oferta(precio_base, float(plato.get("descuento_porcentaje") or 0))
+                    if plato.get("oferta_activa")
+                    else round(precio_base, 2)
+                )
                 subtotal_linea = round(precio_unit * item.cantidad, 2)
                 subtotal = round(subtotal + subtotal_linea, 2)
                 guarnicion = (

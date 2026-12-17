@@ -16,6 +16,8 @@
   --fucsia: #ff1e8a;
   --fucsia-hover: #d81170;
   --fucsia-suave: rgba(255, 30, 138, 0.18);
+  --oferta-rojo: #ff1744;
+  --oferta-rojo-oscuro: #5c091c;
 }
 
 * {
@@ -134,7 +136,7 @@ img {
 
 .menu-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 0.9rem;
 }
 
@@ -142,27 +144,71 @@ img {
   background-color: var(--bg-card);
   border: 1px solid var(--border-morado);
   border-radius: 12px;
-  padding: 0.95rem;
+  padding: 0.85rem;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 0.7rem;
+  gap: 0.65rem;
+  min-width: 0;
 }
 
 .card:hover {
   border-color: var(--fucsia);
 }
 
+.card-oferta {
+  border-color: var(--oferta-rojo);
+  box-shadow: 0 0 0 1px rgba(255, 23, 68, 0.28);
+}
+
+.badge-oferta-dia {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--oferta-rojo);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.24rem 0.55rem;
+  border-radius: 7px;
+  margin-bottom: 0.45rem;
+  box-shadow: 0 2px 10px rgba(255, 23, 68, 0.45);
+}
+
+.precio-bloque {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+
+.precio-anterior {
+  font-size: 0.76rem;
+  color: var(--text-secundario);
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.descuento-tag {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #ff8098;
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .card-title {
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 700;
+  word-break: break-word;
 }
 
 .precio-badge {
@@ -170,14 +216,20 @@ img {
   color: var(--fucsia);
   border: 1px solid var(--fucsia);
   border-radius: 8px;
-  padding: 0.18rem 0.5rem;
+  padding: 0.18rem 0.48rem;
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   white-space: nowrap;
 }
 
+.precio-badge-oferta {
+  background-color: var(--oferta-rojo);
+  color: #ffffff;
+  border-color: #ff6b86;
+}
+
 .card-meta {
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   color: var(--text-secundario);
   display: flex;
   flex-direction: column;
@@ -198,10 +250,14 @@ img {
 .btn {
   border: none;
   border-radius: 10px;
-  padding: 0.62rem 0.95rem;
-  font-size: 0.92rem;
+  padding: 0.58rem 0.85rem;
+  font-size: 0.9rem;
   font-weight: 700;
   cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .btn-fucsia {
@@ -222,6 +278,12 @@ img {
   background-color: var(--morado-suave);
   color: var(--text-principal);
   border: 1px solid var(--morado);
+}
+
+.btn-peligro {
+  background-color: var(--oferta-rojo-oscuro);
+  color: #ffd6de;
+  border: 1px solid var(--oferta-rojo);
 }
 
 .btn:disabled {
@@ -302,6 +364,77 @@ img {
   border: 1px solid var(--fucsia);
 }
 
+.tabla-reporte-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 0.6rem;
+  border: 1px solid var(--border-morado);
+  border-radius: 10px;
+  background-color: var(--bg-input);
+}
+
+.tabla-reporte {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.tabla-reporte th,
+.tabla-reporte td {
+  padding: 0.52rem 0.65rem;
+  border-bottom: 1px solid rgba(110, 41, 117, 0.45);
+}
+
+.tabla-reporte th {
+  text-align: left;
+  color: var(--celeste);
+  background-color: rgba(59, 18, 62, 0.75);
+  font-weight: 700;
+}
+
+.tabla-reporte td.num,
+.tabla-reporte th.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabla-reporte tr:last-child td {
+  border-bottom: none;
+}
+
+.manual-box {
+  background-color: var(--bg-input);
+  border: 1px solid var(--celeste);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  margin-top: 0.85rem;
+  font-size: 0.88rem;
+  color: var(--text-secundario);
+}
+
+.manual-box h4 {
+  color: var(--celeste);
+  margin-bottom: 0.4rem;
+  font-size: 0.98rem;
+}
+
+.manual-box ul {
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.plato-img {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 0.55rem;
+  display: block;
+}
+
 @media (max-width: 600px) {
   .topbar {
     justify-content: center;
@@ -316,25 +449,60 @@ img {
   }
 
   .brand-logo {
-    width: 315px;
-    height: 315px;
+    width: 240px;
+    height: 240px;
     margin: 0 auto;
   }
 
   .brand-title {
-    font-size: 1.5rem;
+    font-size: 1.45rem;
   }
 
   .menu-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
   }
-}
 
-.plato-img {
-  width: 100%;
-  height: 175px;
-  object-fit: cover;
-  border-radius: 10px;
-  margin-bottom: 0.65rem;
-  display: block;
+  .card {
+    padding: 0.6rem;
+    gap: 0.45rem;
+  }
+
+  .plato-img {
+    height: 105px;
+    margin-bottom: 0.45rem;
+  }
+
+  .card-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+  }
+
+  .precio-bloque {
+    align-items: flex-start;
+  }
+
+  .card-title {
+    font-size: 0.88rem;
+  }
+
+  .precio-badge {
+    font-size: 0.82rem;
+    padding: 0.14rem 0.4rem;
+  }
+
+  .card-meta {
+    font-size: 0.75rem;
+  }
+
+  .badge-oferta-dia {
+    font-size: 0.62rem;
+    padding: 0.2rem 0.42rem;
+  }
+
+  .btn {
+    padding: 0.5rem 0.65rem;
+    font-size: 0.82rem;
+  }
 }
