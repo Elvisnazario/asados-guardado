@@ -1,4 +1,21 @@
-const API_BASE = `${window.location.protocol}//${window.location.hostname}:8002`;
+const API_BASE = (() => {
+  const override =
+    window.__APP_CONFIG__?.API_BASE ??
+    document.querySelector('meta[name="api-base"]')?.content?.trim();
+
+  if (override !== undefined && override !== "") {
+    return String(override).replace(/\/+$/, "");
+  }
+
+  const { protocol, hostname, port } = window.location;
+  const isLocal = hostname === "localhost" || hostname === "127.0.0.1";
+
+  if (isLocal && port && port !== "80" && port !== "443") {
+    return `${protocol}//${hostname}:8002`;
+  }
+
+  return "";
+})();
 const STORAGE_DEVICE_ID_KEY = "asados_device_id_v1";
 const STORAGE_ACTIVE_ORDER_KEY = "asados_active_order_id_v1";
 
