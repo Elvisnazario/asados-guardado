@@ -1812,3 +1812,9 @@ const pedidoPrevioId = obtenerPedidoActivoDispositivo();
 if (pedidoPrevioId) {
   consultarPedidoDeEsteDispositivo(pedidoPrevioId);
 }
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
